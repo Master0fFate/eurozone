@@ -33,10 +33,9 @@ namespace Eurozone
                 };
                 using (var child = Process.Start(info))
                 {
-                    string report = child.StandardOutput.ReadToEnd();
                     child.WaitForExit();
                     if (child.ExitCode != 0)
-                        throw new IOException("Setup failed. " + report.Trim());
+                        throw new IOException("Setup failed. " + child.StandardOutput.ReadToEnd().Trim());
                 }
             }
             finally { Directory.Delete(stage, true); }

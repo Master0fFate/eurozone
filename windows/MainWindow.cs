@@ -11,7 +11,8 @@ namespace Eurozone
         public IntPtr Target;
         public bool Active { get; private set; }
         readonly Button toggle;
-        readonly Label status, description;
+        readonly Label status, description, version;
+        readonly LinkLabel disableStartup;
         readonly TextBox test;
         readonly NotifyIcon tray;
         readonly ContextMenuStrip menu;
@@ -61,8 +62,15 @@ namespace Eurozone
                 catch (Exception ex) { MessageBox.Show(this, ex.Message, Text); }
             };
             Controls.Add(region);
-            AddLabel("Eurozone  " + Application.ProductVersion, 242, 299, 174, 24, 9,
-                FontStyle.Regular).TextAlign = ContentAlignment.MiddleRight;
+            version = AddLabel("Eurozone  " + new Version(Application.ProductVersion).ToString(3),
+                242, 299, 174, 24, 9, FontStyle.Regular);
+            version.TextAlign = ContentAlignment.MiddleRight;
+            disableStartup = new LinkLabel {
+                Location = new Point(269, 300), AutoSize = true, Text = "Turn off at sign-in",
+                LinkColor = blue, TabIndex = 3
+            };
+            disableStartup.LinkClicked += delegate { Switch(false); };
+            Controls.Add(disableStartup);
 
             menu = new ContextMenuStrip();
             menu.Items.Add("Open Eurozone", null, delegate { Open(); });
@@ -92,10 +100,13 @@ namespace Eurozone
             status.BackColor = Active ? Color.FromArgb(220, 248, 236) : Color.FromArgb(236, 241, 249);
             status.ForeColor = Active ? Color.FromArgb(0, 105, 74) : ink;
             toggle.Text = Active ? "Turn off" : "Turn on";
+            // A saved On choice may have failed at login, e.g. a key conflict.
+            disableStartup.Visible = !Active && error.Length > 0;
+            version.Visible = Active || error.Length == 0;
             description.ForeColor = error.Length > 0 ? Color.Firebrick : ink;
             description.Text = error.Length > 0 ? error : Active
                 ? "Starts when you sign in. Close this window to keep Eurozone running in the notification area."
-                : "Turn on to type € with Shift + 4 after every sign-in. This replaces the usual character, even on layouts where it types 4.";
+                : "Turn on to type € after every sign-in. This replaces the usual Shift + 4 character, even on layouts where it types 4.";
         }
 
         public void Open()

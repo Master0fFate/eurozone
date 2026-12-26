@@ -54,7 +54,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Eurozone-Windows
-          path: Eurozone.exe
+          path: |
+            Eurozone.exe
+            Eurozone-window.png
           if-no-files-found: error
 
       - name: Apply and restore macOS user region

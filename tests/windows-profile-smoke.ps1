@@ -5,7 +5,8 @@ $repoRoot = Split-Path -Parent (Split-Path -Parent $PSCommandPath)
 $scriptPath = Join-Path $repoRoot 'eurozone.ps1'
 $windowsPowerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $regExe = Join-Path $env:SystemRoot 'System32\reg.exe'
-$tempRoot = Join-Path $env:TEMP ('eurozone-native-test-' + [guid]::NewGuid().ToString('N'))
+# Use the long path. Windows PowerShell expands the 8.3 TEMP alias in startup commands.
+$tempRoot = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) ('eurozone-native-test-' + [guid]::NewGuid().ToString('N'))
 $configDir = Join-Path $tempRoot 'profile with spaces'
 $installDir = Join-Path $tempRoot 'installed copy'
 $backupFile = Join-Path $configDir 'profile.backup.reg'
@@ -93,7 +94,7 @@ try {
         throw 'Sign-in launch did not register Shift+4'
     }
     function Assert-NoStartup {
-        if (Get-ItemPropertyValue -LiteralPath $runKey -Name eurozone -ErrorAction SilentlyContinue) { throw 'Unexpected startup entry' }
+        if ((Get-ItemProperty -LiteralPath $runKey -ErrorAction SilentlyContinue).eurozone) { throw 'Unexpected startup entry' }
     }
 
     # Use the actual standalone release executable in a disposable profile.
@@ -119,7 +120,7 @@ try {
 
     Invoke-Eurozone @('--install')
     $registration = Get-ItemProperty -LiteralPath $uninstallKey
-    if ($registration.InstallLocation -ne $installDir -or $registration.UninstallString -notmatch '--uninstall') { throw 'Installed Apps registration failed' }
+    if ($registration.InstallLocation -ne $installDir -or $registration.UninstallString -notmatch '--uninstall') { throw "Installed Apps registration failed. Expected $installDir, found $($registration.InstallLocation) and $($registration.UninstallString)" }
     if ((New-Object -ComObject WScript.Shell).CreateShortcut($shortcut).TargetPath -ne $exe) { throw 'Missing Start menu target' }
     Assert-NoStartup
     Run-App '--status' 1
@@ -132,6 +133,11 @@ public static class Probe {
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+    [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, [Out] int[] rect);
+    [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
+    [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, int id, IntPtr w, IntPtr l);
+    public static IntPtr Button(IntPtr window) { return FindWindowEx(window, IntPtr.Zero, null, "Turn off"); }
     public static void Press() {
         keybd_event(0x10, 0, 0, UIntPtr.Zero);
         keybd_event(0x34, 0, 0, UIntPtr.Zero);
@@ -191,6 +197,29 @@ public static class Probe {
         } else { Write-Warning 'No foreground desktop. Skipping synthetic keystroke only.' }
     } finally { $form.Dispose() }
 
+    # Exercise the visible control and preserve its client area for layout review.
+    $window = $hostApp.MainWindowHandle
+    $rect = [int[]]::new(4)
+    if (-not [Probe]::GetClientRect($window, $rect)) { throw 'Missing app client area' }
+    if ($env:GITHUB_ACTIONS -eq 'true') {
+        $bitmap = [Drawing.Bitmap]::new($rect[2], $rect[3])
+        $graphics = [Drawing.Graphics]::FromImage($bitmap)
+        $dc = $graphics.GetHdc()
+        try { $printed = [Probe]::PrintWindow($window, $dc, 1) }
+        finally { $graphics.ReleaseHdc($dc); $graphics.Dispose() }
+        if ($printed) { $bitmap.Save((Join-Path $repoRoot 'Eurozone-window.png'), [Drawing.Imaging.ImageFormat]::Png) }
+        $bitmap.Dispose()
+    }
+    $button = [Probe]::Button($window)
+    if ($button -eq [IntPtr]::Zero) { throw 'Missing Turn off button' }
+    [void][Probe]::SendMessage($button, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero) # BM_CLICK
+    Run-App '--status' 1
+    Assert-NoStartup
+    [void][Probe]::SendMessage($button, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)
+    Run-App '--status'
+    [void][Probe]::SendMessage($window, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) # WM_CLOSE
+    Run-App '--status' # closing the window must preserve the shortcut
+    Run-App '--app'
     Invoke-Eurozone @('--off') -Installed
     Run-App '--status' 1
     if ((Get-Content $modeFile) -ne 'dollar') { throw 'Off did not stick' }
