@@ -1,0 +1,53 @@
+name: Attach tested release assets
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag with a draft release
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      TAG: ${{ inputs.tag }}
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check draft
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.tag }}
+          persist-credentials: false
+      - name: Find the passing build for this commit
+        id: build
+        run: |
+          run=$(gh run list --workflow cross-os.yml --branch main --event push --status success --commit "$(git rev-parse HEAD)" --limit 1 --json databaseId --jq '.[0].databaseId')
+          [[ "$run" =~ ^[0-9]+$ ]]
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with:
+          name: Eurozone-Windows
+          run-id: ${{ steps.build.outputs.run }}
+          github-token: ${{ github.token }}
+          path: build
+      - name: Attach the installer, source bundles and checksums
+        run: |
+          mkdir dist
+          cp build/Eurozone.exe dist/Eurozone-Setup.exe
+          git archive --format=zip --prefix=eurozone/ -o "dist/eurozone-$TAG.zip" HEAD
+          git archive --format=tar.gz --prefix=eurozone/ -o "dist/eurozone-$TAG.tar.gz" HEAD
+          cd dist
+          sha256sum Eurozone-Setup.exe "eurozone-$TAG.tar.gz" "eurozone-$TAG.zip" > SHA256SUMS
+          cat SHA256SUMS
+          gh release upload "$TAG" Eurozone-Setup.exe "eurozone-$TAG.tar.gz" "eurozone-$TAG.zip" SHA256SUMS
