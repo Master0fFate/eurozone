@@ -50,6 +50,11 @@ jobs:
         shell: pwsh
         run: ./tests/windows-profile-smoke.ps1
 
+      - name: Upgrade from the published v3.1.0 installer
+        if: runner.os == 'Windows' && github.event_name == 'workflow_dispatch' && github.repository == 'Master0fFate/eurozone'
+        shell: pwsh
+        run: ./tests/windows-upgrade.ps1
+
       - name: Keep the tested Windows installer
         if: runner.os == 'Windows'
         uses: actions/upload-artifact@v7.0.2
