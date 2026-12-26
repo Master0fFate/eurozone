@@ -124,6 +124,8 @@ details[open] summary svg { transform: rotate(180deg) }
   main { margin-top: 1.25rem }
   .heading { margin-bottom: 1rem }
   .switch button { padding: .5rem .7rem }
+  .format select, .picker select { direction: rtl }
+  option, optgroup { direction: ltr; text-align: left }
   .caption, .fullname, .rate { font-size: .88rem }
   .picker { font-size: 1.05rem; padding: .65rem; min-width: 6rem; gap: .5rem }
   .row { gap: .55rem }
@@ -508,7 +510,10 @@ const label = code => legacy[code]?.[0] || names.of(code);
 const dateText = data => dateFormat.format(new Date(data.date));
 const dateAge = data => Math.floor((Date.now() - Date.parse(data.date)) / 86400000);
 let group = "Currency", data = snapshot, rates = currencyRates(data), numberToCopy = "", pending = 0;
-let moneyText = amount.value, unitText = "68", interpretation = -1;
+let interpretation = -1;
+const entries = new Map([
+  ["Temperature", ["68", -1]], ["Speed", ["60", -1]], ["Fuel economy", ["30", -1]]
+]);
 
 function addOptions(select, list, title) {
   const parent = title ? document.createElement("optgroup") : select;
@@ -653,11 +658,9 @@ function convert() {
 
 function setGroup(next) {
   if (next === group) return;
-  if (group === "Currency") moneyText = amount.value;
-  else unitText = amount.value;
+  entries.set(group, [amount.value, interpretation]);
   group = next;
-  interpretation = -1;
-  amount.value = group === "Currency" ? moneyText : unitText;
+  [amount.value, interpretation] = entries.get(group) || ["1", -1];
   loadPair();
 }
 

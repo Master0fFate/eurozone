@@ -1,5 +1,14 @@
 # Changelog
 
+## 3.2.0
+
+- Add a local currency and unit converter, available independently or from the installed app. Include dated ECB rates, daily XML import, 21 fixed euro adoption factors and exact fractional calculations.
+- Let Windows users choose Ctrl+Shift+4 to preserve the original Shift+4. Add a native country picker, preview and verification to the installed app.
+- Preserve unrelated Windows registry entries during restore. Check backups before applying changes and recover prior files on interrupted upgrades.
+- Add a macOS application launcher and selectable US and British Karabiner rules. Install and remove the login item with the shortcut.
+- Add Linux desktop controls, GNOME AltGr+E for Wayland and KDE Plasma regional formats. Preserve original X11 symbols and shifted digits across multiple layouts.
+- Add profile verification, diagnostics and native tests for shortcut startup, previous-version upgrade, regional recovery and the standalone converter in Chrome, Edge and WebKit.
+
 ## 3.1.0
 
 - Add a standalone Windows installer, Start menu shortcut, notification area
