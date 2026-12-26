@@ -80,7 +80,7 @@ try {
     # Exercise the real argument parser in a child, stopping BEFORE path setup,
     # function definitions or OS dispatch. Malformed applies cannot reach Windows.
     $pathSetup = $ast.EndBlock.Statements | Where-Object {
-        $_ -is [Management.Automation.Language.AssignmentStatementAst] -and $_.Left.Extent.Text -eq '$ConfDir'
+        $_ -is [Management.Automation.Language.AssignmentStatementAst] -and $_.Left.Extent.Text -eq '$InstallDir'
     } | Select-Object -First 1
     Assert ($null -ne $pathSetup) 'Could not isolate the argument parser'
     New-Item -ItemType Directory -Path $tempRoot -Force | Out-Null
@@ -91,7 +91,7 @@ try {
     $invalidCases = @(
         @('--profile'), @('--setup','DE','stray'), @('--preview','DE','stray'),
         @('--restore-profile','stray'), @('--list-profiles','stray'),
-        @('--unknown'), @('--config-dir'), @('--install-dir'),
+        @('--install','bad'), @('--off','bad'), @('--app','bad'), @('--uninstall','bad'), @('--unknown'), @('--config-dir'), @('--install-dir'),
         @('--profile','--help'), @('--preview','--help'),
         @('--config-dir','one','--config-dir','two','--help')
     )
@@ -99,7 +99,7 @@ try {
         $null = & $hostExe -NoProfile -File $parserPath @case
         Assert ($LASTEXITCODE -ne 0) ('Parser accepted: ' + ($case -join ' '))
     }
-    foreach ($case in @(@('--preview','DE'), @('--version'), @('7'), @('restore-profile'))) {
+    foreach ($case in @(@('--preview','DE'), @('--version'), @('--install'), @('--uninstall'), @('--on'), @('--off'), @('--app'), @('--status'), @('7'), @('restore-profile'))) {
         $null = & $hostExe -NoProfile -File $parserPath @case
         Assert ($LASTEXITCODE -eq 0) ('Parser rejected: ' + ($case -join ' '))
     }

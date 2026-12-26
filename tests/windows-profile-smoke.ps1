@@ -10,7 +10,6 @@ $configDir = Join-Path $tempRoot 'profile with spaces'
 $installDir = Join-Path $tempRoot 'installed copy'
 $backupFile = Join-Path $configDir 'profile.backup.reg'
 $modeFile = Join-Path $configDir 'mode'
-$pidFile = Join-Path $configDir 'hook.pid'
 $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $international = 'HKCU:\Control Panel\International'
 $nativeInternational = 'HKCU\Control Panel\International'
@@ -72,29 +71,149 @@ try {
     if ((Get-NativeRegionState | ConvertTo-Json -Compress) -ne $before) { throw 'Restore did not return all regional values to the baseline' }
     if (Test-Path $backupFile) { throw 'Successful restore kept consumed backup' }
 
-    # Startup is now opt-in: an explicit keyboard action installs it, quit does not.
     Invoke-Eurozone @('4')
     if (Test-Path $installDir) { throw 'Quit installed startup' }
-    Invoke-Eurozone @('dollar')
-    $runEntry = Get-ItemPropertyValue -LiteralPath $runKey -Name eurozone
-    if ($runEntry -notmatch '--startup' -or $runEntry -notmatch '--config-dir' -or $runEntry -notmatch '--install-dir') { throw 'Startup paths missing' }
-    if (-not (Test-Path (Join-Path $installDir 'eurozone-profiles.tsv'))) { throw 'Installed catalog missing' }
-    Invoke-Eurozone @('dollar') -Installed # No self-copy failure on refresh.
+    $uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Eurozone'
+    $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'Eurozone.lnk'
+    if ((Test-Path $shortcut) -or (Test-Path $uninstallKey) -or $hadRunEntry) {
+        throw 'Use a disposable account without an existing Eurozone install'
+    }
+    $exe = Join-Path $installDir 'Eurozone.exe'
+    function Run-App([string]$Action, [int]$Expected = 0) {
+        $p = [Diagnostics.Process]::Start($exe, $Action)
+        if (-not $p.WaitForExit(15000)) { throw "Timeout waiting for $Action" }
+        if ($p.ExitCode -ne $Expected) { throw "Unexpected $Action exit code $($p.ExitCode): $(Get-Content (Join-Path $configDir 'hook.log') -ErrorAction SilentlyContinue)" }
+    }
+    function Wait-Active {
+        for ($i = 0; $i -lt 20; $i++) {
+            $query = [Diagnostics.Process]::Start($exe, '--status')
+            if ($query.WaitForExit(3000) -and $query.ExitCode -eq 0) { return }
+            Start-Sleep -Milliseconds 200
+        }
+        throw 'Sign-in launch did not register Shift+4'
+    }
+    function Assert-NoStartup {
+        if (Get-ItemPropertyValue -LiteralPath $runKey -Name eurozone -ErrorAction SilentlyContinue) { throw 'Unexpected startup entry' }
+    }
 
-    Set-Content -LiteralPath $modeFile -Value 'euro' -Encoding ASCII
-    Invoke-Eurozone @('--startup') -Installed
-    Start-Sleep -Milliseconds 1000
-    if (-not (Test-Path $pidFile)) { throw 'Startup hook did not write PID file' }
-    $hookPid = [int](Get-Content -LiteralPath $pidFile -TotalCount 1)
-    if (-not (Get-Process -Id $hookPid -ErrorAction SilentlyContinue)) { throw 'Hook process did not stay running' }
-    Set-Content -LiteralPath $modeFile -Value 'dollar' -Encoding ASCII
-    Invoke-Eurozone @('--startup') -Installed
+    # Use the actual standalone release executable in a disposable profile.
+    $setup = Join-Path $repoRoot 'Eurozone.exe'
+    if (-not (Test-Path $setup)) {
+        $setup = Join-Path $tempRoot 'Eurozone.exe'
+        & (Join-Path $repoRoot 'windows\build.ps1') -OutputPath $setup
+    }
+    $info = [Diagnostics.ProcessStartInfo]::new($setup, '--install')
+    $info.UseShellExecute = $false
+    $info.EnvironmentVariables['LOCALAPPDATA'] = $tempRoot
+    $info.EnvironmentVariables['APPDATA'] = Join-Path $tempRoot 'roaming'
+    $installer = [Diagnostics.Process]::Start($info)
+    if (-not $installer.WaitForExit(30000) -or $installer.ExitCode -ne 0) { throw 'Standalone setup failed' }
+    $defaultDir = Join-Path $tempRoot 'eurozone'
+    foreach ($file in 'eurozone.ps1','eurozone.cmd','eurozone-profiles.tsv') {
+        if ((Get-FileHash (Join-Path $defaultDir $file)).Hash -ne (Get-FileHash (Join-Path $repoRoot $file)).Hash) {
+            throw "Wrong embedded payload: $file"
+        }
+    }
+    & $windowsPowerShell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $defaultDir 'eurozone.ps1') --uninstall
+    if ($LASTEXITCODE -ne 0 -or (Test-Path $defaultDir)) { throw 'Default uninstall failed' }
+
+    Invoke-Eurozone @('--install')
+    $registration = Get-ItemProperty -LiteralPath $uninstallKey
+    if ($registration.InstallLocation -ne $installDir -or $registration.UninstallString -notmatch '--uninstall') { throw 'Installed Apps registration failed' }
+    if ((New-Object -ComObject WScript.Shell).CreateShortcut($shortcut).TargetPath -ne $exe) { throw 'Missing Start menu target' }
+    Assert-NoStartup
+    Run-App '--status' 1
+    Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class Probe {
+    [DllImport("user32.dll")] public static extern bool RegisterHotKey(IntPtr h, int id, uint flags, uint key);
+    [DllImport("user32.dll")] public static extern bool UnregisterHotKey(IntPtr h, int id);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+    [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+    public static void Press() {
+        keybd_event(0x10, 0, 0, UIntPtr.Zero);
+        keybd_event(0x34, 0, 0, UIntPtr.Zero);
+        keybd_event(0x34, 0, 2, UIntPtr.Zero);
+        keybd_event(0x10, 0, 2, UIntPtr.Zero);
+    }
+}
+'@
+    # Hold the shortcut in another process. Never report a failed bind as on.
+    if (-not [Probe]::RegisterHotKey([IntPtr]::Zero, 51, 4, 0x34)) { throw 'Could not reserve Shift+4 for conflict test' }
+    try {
+        Run-App '--on' 1
+        Run-App '--status' 1
+        Assert-NoStartup
+        if ((Test-Path $modeFile) -and (Get-Content $modeFile) -eq 'euro') { throw 'Failed enable saved euro mode' }
+    } finally { [void][Probe]::UnregisterHotKey([IntPtr]::Zero, 51) }
+
+    Invoke-Eurozone @('euro') -Installed
+    Invoke-Eurozone @('--on') -Installed
+    Run-App '--status'
+    $runEntry = Get-ItemPropertyValue -LiteralPath $runKey -Name eurozone
+    if ($runEntry -ne ('"{0}" --startup' -f $exe) -or $runEntry.Length -gt 260) { throw "Invalid startup command: $runEntry" }
+    if ((Get-Content $modeFile) -ne 'euro') { throw 'No saved choice' }
+    if ([Probe]::RegisterHotKey([IntPtr]::Zero, 51, 4, 0x34)) { throw 'Eurozone did not reserve Shift+4' }
+
+    # Stop every app process, then execute exactly what Windows runs at login.
+    Run-App '--shutdown'
     Start-Sleep -Milliseconds 500
-    if (Get-Process -Id $hookPid -ErrorAction SilentlyContinue) { throw 'Dollar mode did not stop hook' }
-    'Windows native European setup/switch/restore and startup PASS'
+    Run-App '--status' 1
+    $hostApp = [Diagnostics.Process]::Start($exe, '--startup')
+    Wait-Active
+    Run-App '--startup' # repeat login must not spawn another hook
+    if ($hostApp.HasExited) { throw 'Startup failed to keep running' }
+    Run-App '--app'
+    Start-Sleep -Milliseconds 400
+    $hostApp.Refresh()
+    if (-not $hostApp.MainWindowHandle) { throw 'The installed window failed to open' }
+
+    # Windows hosted agents may have no interactive input desktop.
+    Add-Type -AssemblyName System.Windows.Forms
+    $form = [Windows.Forms.Form]::new()
+    $box = [Windows.Forms.TextBox]::new()
+    $form.Controls.Add($box)
+    $form.Show()
+    [void][Probe]::SetForegroundWindow($form.Handle)
+    [void]$box.Focus()
+    [Windows.Forms.Application]::DoEvents()
+    try {
+        if ([Probe]::GetForegroundWindow() -eq $form.Handle -and $box.Focused) {
+            [Probe]::Press()
+            for ($i = 0; $i -lt 50 -and -not $box.Text; $i++) {
+                Start-Sleep -Milliseconds 40
+                [Windows.Forms.Application]::DoEvents()
+            }
+            if ($box.Text -cne [string][char]0x20ac) { throw "Shift+4 typed '$($box.Text)' instead of euro" }
+            'Windows end-to-end Shift+4 typed U+20AC PASS'
+        } else { Write-Warning 'No foreground desktop. Skipping synthetic keystroke only.' }
+    } finally { $form.Dispose() }
+
+    Invoke-Eurozone @('--off') -Installed
+    Run-App '--status' 1
+    if ((Get-Content $modeFile) -ne 'dollar') { throw 'Off did not stick' }
+    Assert-NoStartup
+    if (-not [Probe]::RegisterHotKey([IntPtr]::Zero, 51, 4, 0x34)) { throw 'Off did not release the shortcut' }
+    [void][Probe]::UnregisterHotKey([IntPtr]::Zero, 51)
+    Run-App '--shutdown'
+    if (-not $hostApp.WaitForExit(5000)) { throw 'Shutdown left a process' }
+    Run-App '--startup'
+    Run-App '--status' 1
+    Invoke-Eurozone @('--on') -Installed
+    Set-Content -LiteralPath $backupFile -Value 'preserve this backup'
+    Invoke-Eurozone @('--install') -Installed
+    Run-App '--status'
+    Invoke-Eurozone @('--uninstall') -Installed
+    Assert-NoStartup
+    if ((Test-Path $shortcut) -or (Test-Path $uninstallKey) -or (Test-Path $exe) -or (Test-Path $modeFile)) { throw 'Uninstall incomplete' }
+    if ((Get-Content $backupFile) -ne 'preserve this backup') { throw 'Uninstall lost regional backup' }
+    'Windows native regional settings, app install, conflict, restart, on/off, upgrade and uninstall PASS'
 } finally {
-    if (Test-Path $pidFile) {
-        try { Stop-Process -Id ([int](Get-Content $pidFile -TotalCount 1)) -Force -ErrorAction SilentlyContinue } catch { }
+    if ($exe -and (Test-Path $exe)) {
+        $cleanup = [Diagnostics.Process]::Start($exe, '--shutdown')
+        [void]$cleanup.WaitForExit(5000)
     }
     if (Test-Path $originalSnapshot) {
         Remove-Item -LiteralPath $international -Recurse -Force
