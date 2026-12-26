@@ -22,8 +22,6 @@ fi
 environment_file="$XDG_CONFIG_HOME/environment.d/90-eurozone-profile.conf"
 mkdir -p "$(dirname "$environment_file")"
 
-# Confirm that profile switching keeps one undo point, then restores both the
-# GNOME region setting and any pre-existing systemd user locale file.
 printf 'LC_NUMERIC=before-profile\n' > "$environment_file"
 before_region="$(gsettings get org.gnome.system.locale region)"
 gsettings set org.gnome.desktop.interface clock-format '12h'

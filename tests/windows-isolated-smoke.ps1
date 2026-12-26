@@ -1,5 +1,3 @@
-# Safe tests: AST-load functions, then replace every regional OS boundary.
-# No Set-Culture, registry, startup, or keyboard calls reach Windows.
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent (Split-Path -Parent $PSCommandPath)
@@ -42,7 +40,7 @@ function Export-RegionSnapshot([string]$Path) {
 function Import-RegionSnapshot([string]$Path) {
     if ($script:FailImport -and $Path -eq $ProfileBackupFile) {
         $script:FailImport = $false
-        $script:FakeRegistry.Clear() # Simulate partial OS restore before failure.
+        $script:FakeRegistry.Clear()
         throw 'injected restore failure'
     }
     $script:FakeRegistry = Import-Clixml -LiteralPath $Path
@@ -77,8 +75,6 @@ try {
     Expect-Failure { Get-RegionPlan 'unknown-country' } 'Invalid profile accepted'
     Assert ((State) -ceq $baseline) 'Preview changed fake OS state'
 
-    # Exercise the real argument parser in a child, stopping BEFORE path setup,
-    # function definitions or OS dispatch. Malformed applies cannot reach Windows.
     $pathSetup = $ast.EndBlock.Statements | Where-Object {
         $_ -is [Management.Automation.Language.AssignmentStatementAst] -and $_.Left.Extent.Text -eq '$InstallDir'
     } | Select-Object -First 1

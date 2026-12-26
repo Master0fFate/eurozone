@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Safe on a developer machine: every OS backend command is a local stub.
 set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 tmp="$(mktemp -d)"
@@ -69,7 +68,6 @@ case "$*" in
   *) exit 1 ;;
 esac
 STUB
-# Any accidental keyboard/startup execution fails instead of reaching the host.
 for command in xmodmap xkbcomp defaults karabiner_cli; do
   printf '#!/bin/sh\necho "unexpected backend call: %s" >&2\nexit 91\n' "$command" > "$tmp/bin/$command"
 done
@@ -99,11 +97,9 @@ reject --not-an-option
 [ ! -e "$XDG_CACHE_HOME" ] || fail 'read-only or rejected command created cache'
 [ ! -e "$XDG_DATA_HOME" ] || fail 'read-only or rejected command installed startup'
 
-# Unknown OS must not write profile state either.
 if EZ_TEST_OS=Plan9 run --setup DE > "$tmp/unsupported.log" 2>&1; then fail 'unsupported OS accepted'; fi
 [ ! -e "$XDG_CONFIG_HOME/eurozone/profile.active" ] || fail 'unsupported OS marked active'
 
-# Installed locales are required even when GNOME is available.
 if EZ_NO_LOCALES=1 run --setup DE > "$tmp/missing.log" 2>&1; then fail 'missing locale accepted'; fi
 [ ! -f "$EZ_TEST_STATE/org.gnome.system.locale.region" ] || fail 'missing locale changed GNOME'
 grep -q 'de_DE.UTF-8 is not installed' "$tmp/missing.log" || fail 'missing locale not explained'
@@ -124,7 +120,6 @@ cp "$environment_file" "$tmp/original-environment"
 
 run --setup DE
 [ "$(cat "$region_file")" = "'de_DE.UTF-8'" ] || fail 'GNOME region not set'
-# GSettings accepts either quoted or unquoted strings on its command line.
 [ "$(tr -d "'" < "$clock_file")" = 24h ] || fail 'GNOME clock not 24h'
 grep -q '^LC_MONETARY=de_DE.UTF-8$' "$environment_file"
 grep -q '^LC_MEASUREMENT=de_DE.UTF-8$' "$environment_file"
@@ -133,7 +128,6 @@ if grep -Eq '^(LANG|LANGUAGE|LC_MESSAGES|LC_ALL)=' "$environment_file"; then fai
 [ -f "$XDG_CONFIG_HOME/eurozone/profile.active" ] || fail 'no active state after setup'
 [ ! -e "$XDG_CONFIG_HOME/autostart" ] || fail 'regional setup installed keyboard startup'
 
-# A mid-apply error must undo this attempt, not undo the user's first baseline.
 cp "$environment_file" "$tmp/applied-environment"
 cp "$XDG_CONFIG_HOME/eurozone/profile.active" "$tmp/applied-active"
 if EZ_FAIL_KEY=clock-format run --profile FR > "$tmp/rollback.log" 2>&1; then fail 'write failure accepted'; fi
@@ -155,18 +149,15 @@ cmp "$tmp/original-environment" "$environment_file"
 [ ! -e "$XDG_CONFIG_HOME/eurozone/profile.active" ] || fail 'active marker survived restore'
 reject --restore-profile
 
-# Verify a previously absent environment file is removed on restore.
 rm "$environment_file"
 run --setup
 [ "$(cat "$region_file")" = "'en_IE.UTF-8'" ] || fail 'quick setup default not en-IE'
 run --restore-profile
 [ ! -e "$environment_file" ] || fail 'new environment file survived restore'
 
-# No desktop backend: report failure, never write an active marker.
 if EZ_NO_GNOME=1 EZ_NO_SYSTEMD=1 run --setup DE > "$tmp/backend.log" 2>&1; then fail 'unsupported session accepted'; fi
 [ ! -e "$XDG_CONFIG_HOME/eurozone/profile.active" ] || fail 'unsupported session marked active'
 
-# systemd-only backend does not pretend to have changed desktop clock settings.
 printf 'LANG=en_US.UTF-8\nLC_MESSAGES=en_US.UTF-8\nLC_ALL=C\n' > "$environment_file"
 cp "$environment_file" "$tmp/systemd-before"
 EZ_NO_GNOME=1 run --setup DE > "$tmp/systemd.log" 2>&1
@@ -178,7 +169,6 @@ grep -q 'LC_ALL' "$tmp/systemd.log"
 EZ_NO_GNOME=1 run --restore-profile
 cmp "$tmp/systemd-before" "$environment_file"
 
-# v2 undo must restore its OLD hard-coded environment path, not the new XDG path.
 legacy="$XDG_CONFIG_HOME/eurozone/profile-backup"
 legacy_environment="$HOME/.config/environment.d/90-eurozone-profile.conf"
 mkdir -p "$legacy" "$(dirname "$legacy_environment")"

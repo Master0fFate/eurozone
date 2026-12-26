@@ -1,17 +1,11 @@
-﻿# eurozone — Shift+4  $ / €
-# Windows PowerShell 5.1 + 7. Menu stays open. Regional profiles are per-user.
-# The installed Windows app owns the hotkey and sign-in state.
-
-Set-StrictMode -Version Latest
+﻿Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
 $Version = "3.1.0"
 
-# Keep explicit storage paths available to the installed app and CLI.
 $script:UserArgs = New-Object 'System.Collections.Generic.List[string]'
 $script:ConfigDirOverride = $null
 $script:InstallDirOverride = $null
-# Validate the entire command before creating directories or touching settings.
 try {
     for ($i = 0; $i -lt $args.Count; $i++) {
         $arg = [string]$args[$i]
@@ -162,7 +156,6 @@ function Save-ProfileActive([string]$ProfileId, [string]$Culture) {
             [IO.File]::Move($temporary, $ProfileActiveFile)
         }
     } finally {
-        # Cleanup must not turn a committed metadata write into a failed apply.
         Remove-Item -LiteralPath $temporary -Force -ErrorAction SilentlyContinue
         Remove-Item -LiteralPath $backup -Force -ErrorAction SilentlyContinue
     }
@@ -170,7 +163,6 @@ function Save-ProfileActive([string]$ProfileId, [string]$Culture) {
 
 function Get-RegionPlan([string]$Identifier = 'IE-EN') {
     $profile = Get-RegionProfile $Identifier
-    # Ignore the current user's overrides: presets must be reproducible.
     $culture = [Globalization.CultureInfo]::new($profile.culture, $false)
     $calendar = @($culture.OptionalCalendars | Where-Object { $_ -is [Globalization.GregorianCalendar] })[0]
     if (-not $calendar) { throw "Gregorian calendar is unavailable for $($profile.culture)" }
@@ -186,7 +178,6 @@ function Get-RegionPlan([string]$Identifier = 'IE-EN') {
     if ($region.GeoId -le 0) { throw "Windows has no supported home-country ID for $($culture.Name)" }
     $number = $culture.NumberFormat
     $date = $culture.DateTimeFormat
-    # Windows grouping strings have a terminal zero (repeat the last group).
     $numberGroups = ($number.NumberGroupSizes -join ';')
     if ($number.NumberGroupSizes[-1] -ne 0) { $numberGroups += ';0' }
     $moneyGroups = ($number.CurrencyGroupSizes -join ';')
@@ -254,7 +245,6 @@ function Export-RegionSnapshot([string]$Path) {
         if ($LASTEXITCODE -ne 0 -or -not [IO.File]::Exists($temporary)) {
             throw 'could not back up the current Windows regional registry; nothing was applied'
         }
-        # Never overwrite the original baseline, even when switching profiles.
         [IO.File]::Move($temporary, $Path)
     } finally {
         if ([IO.File]::Exists($temporary)) { [IO.File]::Delete($temporary) }
@@ -263,8 +253,6 @@ function Export-RegionSnapshot([string]$Path) {
 
 function Import-RegionSnapshot([string]$Path) {
     if (-not [IO.File]::Exists($Path)) { throw "regional snapshot missing: $Path" }
-    # Import alone merges values and leaves newly added keys behind. Replacing
-    # this entire per-user tree restores value types, subkeys and absent values.
     if (Test-Path -LiteralPath $InternationalKey) {
         Remove-Item -LiteralPath $InternationalKey -Recurse -Force
     }
@@ -273,16 +261,12 @@ function Import-RegionSnapshot([string]$Path) {
     if ($LASTEXITCODE -ne 0) { throw "could not import regional snapshot: $Path" }
 }
 
-# Direct registry writes and reg.exe imports do not tell running programs.
-# Broadcast the same notice Control Panel sends, so Explorer's clock and open
-# applications reload formats without a sign-out. Failure here is not an error.
 function Send-RegionChangeNotice {
     try {
         if (-not ('Eurozone.Native' -as [type])) {
             Add-Type -Namespace Eurozone -Name Native -MemberDefinition '[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessageTimeout(IntPtr hWnd, uint Msg, UIntPtr wParam, string lParam, uint fuFlags, uint uTimeout, out UIntPtr lpdwResult);'
         }
         $result = [UIntPtr]::Zero
-        # HWND_BROADCAST, WM_SETTINGCHANGE, "intl", SMTO_ABORTIFHUNG, 1 s per window.
         [void][Eurozone.Native]::SendMessageTimeout([IntPtr]0xffff, 0x1A, [UIntPtr]::Zero, 'intl', 2, 1000, [ref]$result)
     } catch { }
 }
@@ -300,7 +284,6 @@ function Undo-RegionFailure([string]$Snapshot, [string]$Failure) {
 
 function Set-RegionProfile([string]$Identifier) {
     $plan = Get-RegionPlan $Identifier
-    # Fail before any settings writes on hosts missing the per-user Windows API.
     $null = Get-Command Set-Culture -ErrorAction Stop
     $null = Get-Command Set-WinHomeLocation -ErrorAction Stop
     Initialize-EzConfig
@@ -308,7 +291,6 @@ function Set-RegionProfile([string]$Identifier) {
     Export-RegionSnapshot $currentSnapshot
     try {
         if (-not [IO.File]::Exists($ProfileBackupFile)) {
-            # Copy an already completed snapshot; publish atomically.
             $temporary = $ProfileBackupFile + '.' + [Guid]::NewGuid().ToString('N') + '.tmp'
             try {
                 [IO.File]::Copy($currentSnapshot, $temporary)
@@ -358,7 +340,6 @@ function Restore-RegionProfile {
     try {
         Import-RegionSnapshot $ProfileBackupFile
         if ([IO.File]::Exists($ProfileActiveFile)) { [IO.File]::Delete($ProfileActiveFile) }
-        # Consume the original backup only after the complete import succeeds.
         [IO.File]::Delete($ProfileBackupFile)
     } catch {
         $failure = $_.Exception.Message
@@ -404,7 +385,6 @@ function Test-EzStartup {
 }
 
 function Invoke-EzApp([string]$Action) {
-    # Only wait for the controller. Its tray process must outlive the CLI.
     $p = [Diagnostics.Process]::Start($AppExe, $Action)
     try {
         if (-not $p.WaitForExit(20000)) { throw "Eurozone timed out during $Action" }
@@ -419,14 +399,12 @@ function Test-EzActive {
 function Stop-EzApp {
     if ([IO.File]::Exists($AppExe)) {
         if ((Invoke-EzApp '--shutdown') -ne 0) { throw 'Close Eurozone and try again.' }
-        # Wait for the window and executable to be released before upgrading.
         foreach ($process in @(Get-Process -Name Eurozone -ErrorAction SilentlyContinue)) {
             if ($process.Path -eq $AppExe -and -not $process.WaitForExit(5000)) {
                 throw 'Close Eurozone and try again.'
             }
         }
     }
-    # Migrate v3. A stale PID by itself is never sufficient to stop a process.
     if ([IO.File]::Exists($PidFile)) {
         $n = 0
         if ([int]::TryParse([IO.File]::ReadAllText($PidFile).Trim(), [ref]$n) -and $n -gt 0) {
@@ -496,8 +474,6 @@ function Install-EzApp {
     foreach ($name in 'NoModify','NoRepair') {
         New-ItemProperty -LiteralPath $UninstallKey -Name $name -PropertyType DWord -Value 1 -Force | Out-Null
     }
-    # Replace the old PowerShell startup command on upgrade, including when
-    # the saved choice was off. Never change regional settings here.
     if ((Get-Mode) -eq 'euro') {
         if (-not (Test-Path -LiteralPath $RunKey)) { $null = New-Item -Path $RunKey -Force }
         Set-ItemProperty -LiteralPath $RunKey -Name $RunValue -Value (Get-StartupCommand)
@@ -514,12 +490,10 @@ function Uninstall-EzApp {
     Stop-EzApp
     Remove-ItemProperty -LiteralPath $RunKey -Name $RunValue -ErrorAction SilentlyContinue
     if ([IO.File]::Exists($Shortcut)) { [IO.File]::Delete($Shortcut) }
-    # A fresh installation may never have created its settings directory.
     if ([IO.File]::Exists($ModeFile)) { [IO.File]::Delete($ModeFile) }
     foreach ($file in 'Eurozone.exe','eurozone-profiles.tsv','eurozone.cmd','eurozone.ps1','config.path') {
         [IO.File]::Delete((Join-Path $InstallDir $file))
     }
-    # An open terminal can still have the now empty directory as its cwd.
     try { [IO.Directory]::Delete($InstallDir) } catch [IO.IOException] { }
     if (Test-Path -LiteralPath $UninstallKey) { Remove-Item -LiteralPath $UninstallKey -Recurse -Force }
     Write-Ok 'Eurozone removed. Regional settings and any regional backup have been kept.'

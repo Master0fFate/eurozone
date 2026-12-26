@@ -92,19 +92,25 @@ can work on Wayland; the Linux keyboard remap is **X11 only**.
 
 ## Preview, apply, undo
 
+Use `--preview DE` to see Germany's formats without changing any settings.
+`--setup` defaults to Ireland (English). `--setup FR` selects France.
+`--profile` applies the same setup and requires an explicit profile ID.
+
+**Linux and macOS**
+
 ```bash
-# Linux / macOS
 bash eurozone --list-profiles
-bash eurozone --preview DE       # Read-only: no startup or settings changes
-bash eurozone --setup            # Ireland (English), no interactive questions
-bash eurozone --setup FR         # France
-bash eurozone --profile IE-EN    # Same full setup, explicit profile required
+bash eurozone --preview DE
+bash eurozone --setup
+bash eurozone --setup FR
+bash eurozone --profile IE-EN
 bash eurozone --restore-profile
 bash eurozone --help
 ```
 
+**Windows PowerShell or Command Prompt**
+
 ```powershell
-# Windows: use the launcher from PowerShell or Command Prompt
 .\eurozone.cmd --preview DE
 .\eurozone.cmd --setup
 .\eurozone.cmd --setup FR
@@ -133,14 +139,14 @@ saved; they cannot reconstruct changes outside that snapshot.
 
 Windows keyboard and app commands are separate from country profiles.
 
-```powershell
-.\eurozone.cmd --install   # Install or update for this account
-.\eurozone.cmd --app       # Install/update and open the window
-.\eurozone.cmd --on        # Also accepts euro or 1
-.\eurozone.cmd --status    # Exit code 0 if registered, 1 if inactive
-.\eurozone.cmd --off       # Also accepts dollar or 2
-.\eurozone.cmd --uninstall
-```
+| Command | Action |
+| --- | --- |
+| `.\eurozone.cmd --install` | Install or update for this account |
+| `.\eurozone.cmd --app` | Install or update and open the window |
+| `.\eurozone.cmd --on` | Enable the shortcut and startup. Aliases include `euro` and `1`. |
+| `.\eurozone.cmd --status` | Return 0 if registered or 1 if inactive |
+| `.\eurozone.cmd --off` | Disable the shortcut and startup. Aliases include `dollar` and `2`. |
+| `.\eurozone.cmd --uninstall` | Remove the app and keep regional preferences |
 
 Double-clicking `eurozone.cmd` opens the app and installs it if needed. Running
 `eurozone.ps1` without arguments still opens the terminal menu. From a source

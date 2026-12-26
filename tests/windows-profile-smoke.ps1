@@ -1,11 +1,9 @@
-# Native integration test. ONLY run in a disposable Windows account / CI runner.
 $ErrorActionPreference = 'Stop'
 if ($env:EUROZONE_ALLOW_OS_TESTS -ne '1') { throw 'Set EUROZONE_ALLOW_OS_TESTS=1 only in a disposable test account. This test changes user settings.' }
 $repoRoot = Split-Path -Parent (Split-Path -Parent $PSCommandPath)
 $scriptPath = Join-Path $repoRoot 'eurozone.ps1'
 $windowsPowerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $regExe = Join-Path $env:SystemRoot 'System32\reg.exe'
-# Use the long path. Windows PowerShell expands the 8.3 TEMP alias in startup commands.
 $tempRoot = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) ('eurozone-native-test-' + [guid]::NewGuid().ToString('N'))
 $configDir = Join-Path $tempRoot 'profile with spaces'
 $installDir = Join-Path $tempRoot 'installed copy'
@@ -48,7 +46,6 @@ function Assert-European($State, [string]$Culture) {
     if ($State.Calendar -ne '1') { throw 'Expected Gregorian calendar' }
 }
 try {
-    # Deliberately non-European custom values; restore must preserve them all.
     $baselineValues = @{iMeasure='1'; iPaperSize='1'; iFirstDayOfWeek='6'; iFirstWeekOfYear='0'; sTimeFormat='h:mm:ss tt'; sShortTime='h:mm tt'; iCurrDigits='3'}
     foreach ($name in $baselineValues.Keys) { New-ItemProperty -LiteralPath $international -Name $name -Value $baselineValues[$name] -PropertyType String -Force | Out-Null }
     $before = Get-NativeRegionState | ConvertTo-Json -Compress
@@ -97,7 +94,6 @@ try {
         if ((Get-ItemProperty -LiteralPath $runKey -ErrorAction SilentlyContinue).eurozone) { throw 'Unexpected startup entry' }
     }
 
-    # Use the actual standalone release executable in a disposable profile.
     $setup = Join-Path $repoRoot 'Eurozone.exe'
     if (-not (Test-Path $setup)) {
         $setup = Join-Path $tempRoot 'Eurozone.exe'
@@ -147,7 +143,6 @@ public static class Probe {
     }
 }
 '@
-    # Hold the shortcut in another process. Never report a failed bind as on.
     if (-not [Probe]::RegisterHotKey([IntPtr]::Zero, 51, 4, 0x34)) { throw 'Could not reserve Shift+4 for conflict test' }
     try {
         Run-App '--on' 1
@@ -157,6 +152,7 @@ public static class Probe {
     } finally { [void][Probe]::UnregisterHotKey([IntPtr]::Zero, 51) }
 
     Invoke-Eurozone @('euro') -Installed
+    $savedAt = [IO.File]::GetLastWriteTimeUtc($modeFile)
     Invoke-Eurozone @('--on') -Installed
     Run-App '--status'
     $runEntry = Get-ItemPropertyValue -LiteralPath $runKey -Name eurozone
@@ -164,14 +160,16 @@ public static class Probe {
     if ((Get-Content $modeFile) -ne 'euro') { throw 'No saved choice' }
     if ([Probe]::RegisterHotKey([IntPtr]::Zero, 51, 4, 0x34)) { throw 'Eurozone did not reserve Shift+4' }
 
-    # Stop every app process, then execute exactly what Windows runs at login.
     Run-App '--shutdown'
     Start-Sleep -Milliseconds 500
     Run-App '--status' 1
     $hostApp = [Diagnostics.Process]::Start($exe, '--startup')
     Wait-Active
-    Run-App '--startup' # repeat login must not spawn another hook
+    Run-App '--startup'
     if ($hostApp.HasExited) { throw 'Startup failed to keep running' }
+    if ($hostApp.MainWindowHandle -ne [IntPtr]::Zero) { throw 'Startup opened a window' }
+    if ([IO.File]::GetLastWriteTimeUtc($modeFile) -ne $savedAt) { throw 'Startup or duplicate enable rewrote the saved mode' }
+    'Windows silent sign-in without redundant mode writes PASS'
     function Open-Window {
         Run-App '--app'
         for ($i = 0; $i -lt 50; $i++) {
@@ -183,7 +181,6 @@ public static class Probe {
     }
     Open-Window
 
-    # Windows hosted agents may have no interactive input desktop.
     Add-Type -AssemblyName System.Windows.Forms
     $form = [Windows.Forms.Form]::new()
     $box = [Windows.Forms.TextBox]::new()
@@ -204,7 +201,6 @@ public static class Probe {
         } else { Write-Warning 'No foreground desktop. Skipping synthetic keystroke only.' }
     } finally { $form.Dispose() }
 
-    # Exercise the visible control and preserve its client area for layout review.
     $window = $hostApp.MainWindowHandle
     $rect = [int[]]::new(4)
     if (-not [Probe]::GetClientRect($window, $rect)) { throw 'Missing app client area' }
@@ -219,16 +215,15 @@ public static class Probe {
     }
     $button = [Probe]::Button($window)
     if ($button -eq [IntPtr]::Zero) { throw 'Missing Turn off button' }
-    [void][Probe]::SendMessage($button, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero) # BM_CLICK
+    [void][Probe]::SendMessage($button, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)
     Run-App '--status' 1
     Assert-NoStartup
     [void][Probe]::SendMessage($button, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)
     Run-App '--status'
-    [void][Probe]::SendMessage($window, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) # WM_CLOSE
-    Run-App '--status' # closing the window must preserve the shortcut
+    [void][Probe]::SendMessage($window, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
+    Run-App '--status'
     if ([Probe]::IsWindowVisible($window)) { throw 'The window did not close to the tray' }
     Open-Window
-    # SC_CLOSE is the system menu / title bar path, as distinct from a plain WM_CLOSE.
     [void][Probe]::SendMessage($hostApp.MainWindowHandle, 0x0112, [IntPtr]0xF060, [IntPtr]::Zero)
     Run-App '--status'
     Open-Window

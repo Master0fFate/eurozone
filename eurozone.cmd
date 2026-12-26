@@ -1,5 +1,4 @@
 @echo off
-REM Eurozone for Windows 10 and 11
 setlocal
 set "SCRIPT=%~dp0eurozone.ps1"
 if not exist "%SCRIPT%" (
