@@ -1,5 +1,18 @@
 # Changelog
 
+## 3.1.0
+
+- Add a standalone Windows installer, Start menu shortcut, notification area
+  control, test field and per-user Installed Apps uninstaller.
+- Save Shift+4 mode after Windows grants the shortcut. Report conflicts and
+  failed Unicode input. Replace the PowerShell hook and PID check with one
+  Windows app per desktop and a live registration check.
+- Use a short sign-in command that runs the installed app. Off releases the
+  shortcut and removes startup. Migrate the v3.0.x choice on upgrade.
+- Keep existing regional profiles and undo points independent of the shortcut.
+- Test Windows install, shortcut conflicts, sign-in launch, on/off, upgrade and
+  uninstall alongside the existing regional and cross-platform checks.
+
 ## 3.0.1
 
 - Windows: tell running programs about the new formats after apply, restore

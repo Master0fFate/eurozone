@@ -2,19 +2,38 @@
 
 **European regional settings in one setup. Windows, macOS, and Linux.**
 
-Not just a `$` → `€` key switch. Set country-specific dates, numbers and money,
-plus European time and unit preferences where your OS supports them.
+Type € with Shift+4 or set country-specific dates, numbers, currency and units.
+The shortcut and regional profiles work independently.
 Your **display language, keyboard layout, and time zone stay unchanged**.
 No administrator access is needed.
 
-## Quick start
+## Windows 10 and 11
 
-Download and extract the **whole release bundle**. Keep the scripts and
-`eurozone-profiles.tsv` together.
+1. Download [Eurozone-Setup.exe](https://github.com/Master0fFate/eurozone/releases/latest/download/Eurozone-Setup.exe), run it and confirm the per-user installation. No admin rights or separate runtime download are needed on a standard Windows 10/11 desktop.
+2. Click **Turn on**. Press **Shift+4** in the test box. You should see **€**.
+3. Close the window. The shortcut keeps working from the notification area and starts again when you sign in after a restart. You can delete the download.
+
+Reopen **Eurozone** from Start or click the blue € tray icon. **Turn off** releases Shift+4 to your current keyboard layout and removes the sign-in entry. The app stays installed. To remove it, use **Settings → Apps → Installed apps** (Windows 10: **Apps & features**).
+
+A fresh install starts with the shortcut off. Upgrading from v3.0.x keeps the saved choice and replaces the old PowerShell startup entry. The app lives in `%LOCALAPPDATA%\eurozone`. Its settings and regional backup live in `%APPDATA%\eurozone`. Installing, switching the shortcut and uninstalling leave your regional settings and backup alone. To undo a regional change, open **Regional settings…** and choose **6** before uninstalling, or use the bundle's `--restore-profile` command later.
+
+The installer is unsigned. You can compare its SHA-256 with the release's `SHA256SUMS` or build it from the source bundle. If Windows or your organization blocks a download, follow your device's security policy.
+
+### If Shift+4 doesn't work
+
+- Test in the app's text box or an ordinary Notepad window. Windows may block typing into administrator windows. Some games and apps ignore Unicode input.
+- If the shortcut is already in use, close the other shortcut app and click **Turn on** again. Eurozone reports a conflict if Windows refuses the shortcut.
+- If it works until restart, check **Settings → Apps → Startup** for Eurozone. Enable the entry if disabled, then open Eurozone and turn it on. Windows can delay startup after sign-in.
+- On layouts such as French AZERTY, Shift+4 types a digit. Turning this on replaces that digit too. Turn it off to restore the keyboard default.
+- For diagnostics, use `eurozone.cmd --status` from the installed directory or check `%APPDATA%\eurozone\hook.log` for the last error.
+
+## Regional setup and other platforms
+
+Download and extract the **whole release bundle** for these launchers.
 
 | OS | Open |
 | --- | --- |
-| Windows 10 / 11 | Double-click `eurozone.cmd` |
+| Windows 10 / 11 | Click **Regional settings…** in Eurozone or run `eurozone.cmd --menu` |
 | macOS | Open `eurozone.command`, or run `bash eurozone` in Terminal |
 | Linux | Run `bash eurozone` in a terminal in your desktop session |
 
@@ -112,24 +131,38 @@ saved; they cannot reconstruct changes outside that snapshot.
 
 ## Optional Shift+4 shortcut
 
-Menu **1** enables euro input. Menu **2** selects dollar/default input.
-These actions install or refresh a **per-user login startup item**. Merely
-opening the menu, previewing, or applying regional settings does not install a
-keyboard hook or a startup item.
+Windows keyboard and app commands are separate from country profiles.
 
-- **Windows:** built-in `RegisterHotKey` / `SendInput` hook. It may miss elevated
-  apps. It does not change the keyboard layout. Dollar mode stops the hook and
-  restores the layout's own Shift+4 output, which is not `$` on every layout.
-  Do not enable it on layouts that type digits with Shift (for example French
-  AZERTY): it would replace the digit `4`.
+```powershell
+.\eurozone.cmd --install   # Install or update for this account
+.\eurozone.cmd --app       # Install/update and open the window
+.\eurozone.cmd --on        # Also accepts euro or 1
+.\eurozone.cmd --status    # Exit code 0 if registered, 1 if inactive
+.\eurozone.cmd --off       # Also accepts dollar or 2
+.\eurozone.cmd --uninstall
+```
+
+Double-clicking `eurozone.cmd` opens the app and installs it if needed. Running
+`eurozone.ps1` without arguments still opens the terminal menu. From a source
+checkout, `.\windows\build.ps1 -OutputPath "$PWD\Eurozone.exe"` builds the standalone
+installer with the Windows .NET Framework compiler. The launcher can also
+build it during installation. Keep the `windows` folder and catalog with the
+scripts until installation finishes.
+
+The Windows app uses `RegisterHotKey` and `SendInput` for Shift+4. It runs in
+your interactive session. It does not monitor other keys or use the clipboard.
+
+On **Linux and macOS**, menu **1** enables euro input and menu **2** selects
+dollar/default input. Both actions install or refresh a per-user login item.
+
 - **Linux/X11:** `xkbcomp`, with an `xmodmap` fallback. Not supported on Wayland.
 - **macOS:** needs Karabiner-Elements and one-time enabling of the
   **eurozone Shift+4** rule. The rule assumes a US input layout; other layouts
   may produce a different character.
 
 Regional restore does not disable the separate keyboard shortcut. Select
-menu **2** to turn off the Windows/macOS euro hook. Existing v2 startup items
-remain installed until you remove them yourself.
+menu **2** to turn off the macOS euro hook or use **Turn off** on Windows.
+Remove any independently installed AutoHotkey scripts or older custom login items separately.
 
 ## Phones, tablets, and other devices
 
@@ -166,7 +199,11 @@ pwsh -NoProfile -File tests/windows-isolated-smoke.ps1
 
 The cross-OS GitHub Actions workflow also runs **native apply/switch/restore
 checks on disposable Windows, macOS and Linux runners**, plus the X11 remap
-check. Native test scripts require `EUROZONE_ALLOW_OS_TESTS=1`; do not run them
+check. The Windows job builds and exercises the standalone installer, checks
+shortcut conflicts, stops the app, invokes the registered sign-in command and
+checks that Off releases the key. It also tests typing into a focused field
+when an interactive desktop is available. This simulates sign-in without
+rebooting the runner. Native test scripts require `EUROZONE_ALLOW_OS_TESTS=1`; do not run them
 in your daily-use account. Mock checks are not proof of native integration.
 
 ## References
