@@ -86,6 +86,8 @@ namespace Eurozone
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string name);
         [DllImport("user32.dll", SetLastError = true)]
+        static extern bool PostMessage(IntPtr hwnd, int msg, IntPtr w, IntPtr l);
+        [DllImport("user32.dll", SetLastError = true)]
         static extern IntPtr SendMessageTimeout(IntPtr hwnd, int msg, IntPtr w, IntPtr l, int flags, int ms, out IntPtr result);
         public const int Show = 0x8001, Enable = 0x8002, Disable = 0x8003, Status = 0x8004, Shutdown = 0x8005;
 
@@ -120,6 +122,14 @@ namespace Eurozone
         static int Send(IntPtr hwnd, int request)
         {
             if (request == 0) return 0;
+            // Window activation and shutdown can themselves send messages.
+            // Let the UI thread handle them outside the caller's SendMessage.
+            if (request == Show || request == Shutdown)
+            {
+                if (!PostMessage(hwnd, request, IntPtr.Zero, IntPtr.Zero))
+                    throw new Win32Exception(Marshal.GetLastWin32Error());
+                return 0;
+            }
             IntPtr result;
             if (SendMessageTimeout(hwnd, request, IntPtr.Zero, IntPtr.Zero, 2, 8000, out result) == IntPtr.Zero)
                 throw new TimeoutException("Eurozone is not responding.");
@@ -192,6 +202,10 @@ namespace Eurozone
         [STAThread]
         static int Main(string[] args)
         {
+            Application.ThreadException += delegate(object sender, ThreadExceptionEventArgs e) {
+                Log(e.Exception.ToString());
+                Application.ExitThread();
+            };
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             try
