@@ -120,7 +120,7 @@ function Get-Mode {
 }
 
 function Get-Symbol([string]$Mode) {
-    if ($Mode -eq "euro") { return [char]0x20AC } else { return "$" }
+    if ($Mode -eq "euro") { return [char]0x20AC } else { return "keyboard default" }
 }
 
 function Write-Ok([string]$Text) { Write-Ez ("  * " + $Text) }
@@ -328,9 +328,14 @@ function Assert-RegionPlan($Plan) {
     if ([string]$nation -ne [string]$Plan.Region.GeoId) { throw 'Home country differs from the selected profile.' }
 }
 
+function Assert-RegionBackup {
+    if (-not [IO.File]::Exists($ProfileBackupFile)) { throw 'The regional undo backup is missing.' }
+    $null = Read-RegionSnapshot $ProfileBackupFile
+}
+
 function Confirm-RegionProfile {
     if (-not [IO.File]::Exists($ProfileActiveFile)) { throw 'No saved Eurozone profile. Apply a country profile first.' }
-    if (-not [IO.File]::Exists($ProfileBackupFile)) { throw 'The regional undo backup is missing.' }
+    Assert-RegionBackup
     $pair = [IO.File]::ReadAllText($ProfileActiveFile).Trim().Split('|')
     if ($pair.Count -ne 2) { throw 'The saved profile is invalid.' }
     $plan = Get-RegionPlan $pair[0]
@@ -373,11 +378,26 @@ function Undo-RegionFailure([string]$Snapshot, [string]$Failure) {
     throw "$Failure; previous regional registry recovered. Restart apps/sign out to refresh cached formats."
 }
 
+function Invoke-RegionChange([scriptblock]$Action) {
+    Initialize-EzConfig
+    $path = Join-Path $ConfDir '.profile.lock'
+    try {
+        $lock = [IO.FileStream]::new($path, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite,
+            [IO.FileShare]::None, 1, [IO.FileOptions]::DeleteOnClose)
+    } catch [IO.IOException] { throw 'Another regional change is in progress or settings are unavailable.' }
+    try { & $Action }
+    finally { $lock.Dispose() }
+}
+
 function Set-RegionProfile([string]$Identifier) {
     $plan = Get-RegionPlan $Identifier
     $null = Get-Command Set-Culture -ErrorAction Stop
     $null = Get-Command Set-WinHomeLocation -ErrorAction Stop
-    Initialize-EzConfig
+    Invoke-RegionChange { Set-RegionPlan $plan }
+}
+
+function Set-RegionPlan($Plan) {
+    if ([IO.File]::Exists($ProfileBackupFile) -or [IO.File]::Exists($ProfileActiveFile)) { Assert-RegionBackup }
     $currentSnapshot = Join-Path $ConfDir ('.profile-current.' + [Guid]::NewGuid().ToString('N') + '.reg')
     Export-RegionSnapshot $currentSnapshot
     try {
@@ -417,6 +437,11 @@ function Set-RegionProfile([string]$Identifier) {
 
 function Restore-RegionProfile {
     if (-not [IO.File]::Exists($ProfileBackupFile)) { throw 'no saved Windows regional settings to restore' }
+    Invoke-RegionChange { Restore-RegionBackup }
+}
+
+function Restore-RegionBackup {
+    Assert-RegionBackup
     $currentSnapshot = Join-Path $ConfDir ('.profile-current.' + [Guid]::NewGuid().ToString('N') + '.reg')
     Export-RegionSnapshot $currentSnapshot
     $hadActive = [IO.File]::Exists($ProfileActiveFile)
@@ -510,6 +535,7 @@ function Stop-EzApp {
 function Install-EzApp {
     $files = @('eurozone.ps1','eurozone.cmd','eurozone-profiles.tsv','Eurozone-Converter.html')
     $sourceExe = Join-Path $PSScriptRoot 'Eurozone.exe'
+    $keepStage = $false
     $stage = Join-Path $InstallDir ('.stage-' + [guid]::NewGuid().ToString('N'))
     $null = [IO.Directory]::CreateDirectory($stage)
     try {
@@ -524,14 +550,36 @@ function Install-EzApp {
         }
         [IO.File]::WriteAllText((Join-Path $stage 'config.path'), $ConfDir)
         Stop-EzApp
-        foreach ($file in ($files + @('Eurozone.exe', 'config.path'))) {
-            $from = Join-Path $stage $file
-            $to = Join-Path $InstallDir $file
-            if ([IO.File]::Exists($to)) { [IO.File]::Replace($from, $to, "$from.bak") }
-            else { [IO.File]::Move($from, $to) }
+        $published = [Collections.Generic.Stack[string]]::new()
+        try {
+            foreach ($file in ($files + @('Eurozone.exe', 'config.path'))) {
+                $from = Join-Path $stage $file
+                $to = Join-Path $InstallDir $file
+                if ([IO.File]::Exists($to)) { [IO.File]::Replace($from, $to, "$from.bak") }
+                else { [IO.File]::Move($from, $to) }
+                $published.Push($file)
+            }
+        } catch {
+            $failure = $_.Exception.Message
+            while ($published.Count) {
+                $file = $published.Pop()
+                $target = Join-Path $InstallDir $file
+                $prior = Join-Path $stage "$file.bak"
+                try {
+                    if ([IO.File]::Exists($prior)) { [IO.File]::Replace($prior, $target, "$prior.discard") }
+                    else { [IO.File]::Delete($target) }
+                } catch {
+                    $keepStage = $true
+                    $failure += ". Recovery files retained at $stage"
+                }
+            }
+            if ([IO.File]::Exists($AppExe) -and (Get-Mode) -eq 'euro') {
+                Start-Process -FilePath $AppExe -ArgumentList '--startup'
+            }
+            throw $failure
         }
     } finally {
-        Remove-Item -LiteralPath $stage -Force -Recurse -ErrorAction SilentlyContinue
+        if (-not $keepStage) { Remove-Item -LiteralPath $stage -Force -Recurse -ErrorAction SilentlyContinue }
     }
 
     $null = [IO.Directory]::CreateDirectory((Split-Path -Parent $Shortcut))
