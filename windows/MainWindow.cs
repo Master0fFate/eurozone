@@ -172,12 +172,23 @@ namespace Eurozone
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
-            if (e.CloseReason == CloseReason.UserClosing)
+            // WinForms reports a bare WM_CLOSE (including some shell close
+            // commands) as TaskManagerClosing. Do not dispose the tray's form
+            // while the message loop and hotkey still belong to this process.
+            if (Active && (e.CloseReason == CloseReason.UserClosing ||
+                           e.CloseReason == CloseReason.TaskManagerClosing))
             {
-                if (Active) { e.Cancel = true; test.Clear(); Hide(); }
-                else Quit();
+                e.Cancel = true;
+                test.Clear();
+                Hide();
             }
             base.OnFormClosing(e);
+        }
+
+        protected override void OnFormClosed(FormClosedEventArgs e)
+        {
+            base.OnFormClosed(e);
+            Quit();
         }
 
         protected override void Dispose(bool disposing)

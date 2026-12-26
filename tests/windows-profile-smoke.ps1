@@ -228,14 +228,19 @@ public static class Probe {
     Run-App '--status' # closing the window must preserve the shortcut
     if ([Probe]::IsWindowVisible($window)) { throw 'The window did not close to the tray' }
     Open-Window
+    # SC_CLOSE is the system menu / title bar path, as distinct from a plain WM_CLOSE.
+    [void][Probe]::SendMessage($hostApp.MainWindowHandle, 0x0112, [IntPtr]0xF060, [IntPtr]::Zero)
+    Run-App '--status'
+    Open-Window
+    'Windows visible button toggle, close to tray and reopen PASS'
     Invoke-Eurozone @('--off') -Installed
     Run-App '--status' 1
     if ((Get-Content $modeFile) -ne 'dollar') { throw 'Off did not stick' }
     Assert-NoStartup
     if (-not [Probe]::RegisterHotKey([IntPtr]::Zero, 51, 4, 0x34)) { throw 'Off did not release the shortcut' }
     [void][Probe]::UnregisterHotKey([IntPtr]::Zero, 51)
-    Run-App '--shutdown'
-    if (-not $hostApp.WaitForExit(5000)) { throw 'Shutdown left a process' }
+    [void][Probe]::SendMessage($hostApp.MainWindowHandle, 0x0112, [IntPtr]0xF060, [IntPtr]::Zero)
+    if (-not $hostApp.WaitForExit(5000)) { throw 'Closing with the shortcut off left a process' }
     Run-App '--startup'
     Run-App '--status' 1
     Invoke-Eurozone @('--on') -Installed
