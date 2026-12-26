@@ -39,10 +39,23 @@ jobs:
         shell: pwsh
         run: ./tests/windows-isolated-smoke.ps1
 
-      - name: Apply and restore Windows user region
+      - name: Build Windows installer
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: ./windows/build.ps1 -OutputPath "$PWD/Eurozone.exe"
+
+      - name: Test Windows region, installed app and sign-in startup
         if: runner.os == 'Windows'
         shell: pwsh
         run: ./tests/windows-profile-smoke.ps1
+
+      - name: Keep the tested Windows installer
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Eurozone-Windows
+          path: Eurozone.exe
+          if-no-files-found: error
 
       - name: Apply and restore macOS user region
         if: runner.os == 'macOS'
