@@ -513,12 +513,14 @@ function Uninstall-EzApp {
     }
     Stop-EzApp
     Remove-ItemProperty -LiteralPath $RunKey -Name $RunValue -ErrorAction SilentlyContinue
-    [IO.File]::Delete($Shortcut)
-    [IO.File]::Delete($ModeFile)
+    if ([IO.File]::Exists($Shortcut)) { [IO.File]::Delete($Shortcut) }
+    # A fresh installation may never have created its settings directory.
+    if ([IO.File]::Exists($ModeFile)) { [IO.File]::Delete($ModeFile) }
     foreach ($file in 'Eurozone.exe','eurozone-profiles.tsv','eurozone.cmd','eurozone.ps1','config.path') {
         [IO.File]::Delete((Join-Path $InstallDir $file))
     }
-    if (-not (Get-ChildItem -LiteralPath $InstallDir -Force)) { [IO.Directory]::Delete($InstallDir) }
+    # An open terminal can still have the now empty directory as its cwd.
+    try { [IO.Directory]::Delete($InstallDir) } catch [IO.IOException] { }
     if (Test-Path -LiteralPath $UninstallKey) { Remove-Item -LiteralPath $UninstallKey -Recurse -Force }
     Write-Ok 'Eurozone removed. Regional settings and any regional backup have been kept.'
 }
