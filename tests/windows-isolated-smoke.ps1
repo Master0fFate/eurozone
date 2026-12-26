@@ -37,6 +37,10 @@ function Export-RegionSnapshot([string]$Path) {
     if (Test-Path -LiteralPath $Path) { throw 'Snapshot would overwrite baseline' }
     $script:FakeRegistry | Export-Clixml -LiteralPath $Path
 }
+function Assert-RegionBackup {
+    if (-not [IO.File]::Exists($ProfileBackupFile)) { throw 'No backup' }
+    $null = Import-Clixml -LiteralPath $ProfileBackupFile
+}
 function Import-RegionSnapshot([string]$Path) {
     if ($script:FailImport -and $Path -eq $ProfileBackupFile) {
         $script:FailImport = $false
@@ -145,6 +149,15 @@ Windows Registry Editor Version 5.00
     Assert ($script:Notices -eq 1) 'Apply did not notify running applications'
     $backupBytes = [Convert]::ToBase64String([IO.File]::ReadAllBytes($ProfileBackupFile))
     $first = State
+    $held = [IO.File]::Open((Join-Path $ConfDir '.profile.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+    try { Expect-Failure { Set-RegionProfile 'FR' } 'Concurrent change was allowed' }
+    finally { $held.Dispose() }
+    Assert ((State) -ceq $first) 'Concurrent switch touched settings'
+    [IO.File]::WriteAllText($ProfileBackupFile, 'broken')
+    Expect-Failure { Set-RegionProfile 'DE' } 'Switched with a broken backup'
+    Expect-Failure { Restore-RegionProfile } 'Restored a broken backup'
+    Assert ((State) -ceq $first) 'Invalid backup touched settings'
+    [IO.File]::WriteAllBytes($ProfileBackupFile, [Convert]::FromBase64String($backupBytes))
     $firstActive = [IO.File]::ReadAllText($ProfileActiveFile)
     $script:FailName = 'sTimeFormat'
     Expect-Failure { Set-RegionProfile 'FR' } 'Injected apply failure was swallowed'

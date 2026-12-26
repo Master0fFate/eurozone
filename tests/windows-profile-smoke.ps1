@@ -127,6 +127,16 @@ try {
     if ($LASTEXITCODE -ne 0 -or (Test-Path $defaultDir)) { throw 'Default uninstall failed' }
 
     Invoke-Eurozone @('--install')
+    $stub = Join-Path $installDir 'eurozone.cmd'
+    $expectedStub = [IO.File]::ReadAllBytes($stub)
+    [IO.File]::WriteAllText($stub, 'restore me')
+    $pinned = [IO.File]::Open((Join-Path $installDir 'Eurozone-Converter.html'), 'Open', 'Read', 'Read')
+    try {
+        & $windowsPowerShell -NoProfile -ExecutionPolicy Bypass -File $scriptPath --install --config-dir $configDir --install-dir $installDir
+        if ($LASTEXITCODE -eq 0) { throw 'Updated locked converter file' }
+        if ([IO.File]::ReadAllText($stub) -ne 'restore me') { throw 'Partial installation not rolled back' }
+    } finally { $pinned.Dispose(); [IO.File]::WriteAllBytes($stub, $expectedStub) }
+    'Windows failed upgrade recovered the previous installed files PASS'
     $registration = Get-ItemProperty -LiteralPath $uninstallKey
     if ($registration.InstallLocation -ne $installDir -or $registration.UninstallString -notmatch '--uninstall') { throw "Installed Apps registration failed. Expected $installDir, found $($registration.InstallLocation) and $($registration.UninstallString)" }
     if ((New-Object -ComObject WScript.Shell).CreateShortcut($shortcut).TargetPath -ne $exe) { throw 'Missing Start menu target' }
