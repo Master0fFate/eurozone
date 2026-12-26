@@ -80,6 +80,7 @@ h1 { margin: 0; font-size: clamp(1.85rem, 4vw, 2.25rem); letter-spacing: -.04em;
 .picker select { color: var(--ink); background: white; font-size: 1rem }
 .picker:hover { background: var(--paper); border-color: #7195c9 }
 .fullname { color: var(--muted); font-size: .9rem; text-align: right }
+#parsed { color: var(--muted); font-size: .9rem; margin-bottom: .85rem; font-variant-numeric: tabular-nums }
 #issue { color: #a32025; font-weight: 500; margin: .5rem 0 }
 #options { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: .8rem }
 #options button { background: #e3ecff; color: #0b42b6 }
@@ -140,7 +141,7 @@ details[open] summary svg { transform: rotate(180deg) }
   .format { gap: .3rem }
   .row { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: end }
   .subrow { margin-top: .25rem; min-height: 1.5rem }
-  .source { padding-bottom: .9rem }
+  .source { padding-bottom: 1.4rem }
   .answer { padding-top: 2.2rem }
   .heading { gap: .65rem }
   .switch { width: 100%; flex-wrap: wrap }
@@ -193,6 +194,7 @@ details[open] summary svg { transform: rotate(180deg) }
         </div>
       </div>
       <div class="subrow"><span id="fromName" class="fullname"></span></div>
+      <div id="parsed" hidden></div>
       <div id="issue" role="alert" hidden></div>
       <div id="options" role="group" aria-label="Interpret amount" hidden>
         <button id="whole" aria-pressed="false"></button>
@@ -608,6 +610,8 @@ function convert() {
   pending++;
   numberToCopy = "";
   issue.textContent = "";
+  const parsed = get("parsed");
+  parsed.hidden = true;
   let ambiguous = false;
   get("copyText").textContent = "Copy";
   get("copyNote").hidden = true;
@@ -626,6 +630,10 @@ function convert() {
       if (interpretation !== -1) value = decimal(choices[interpretation]);
     }
     if (value) {
+      if (amount.value.length > 12) {
+        parsed.textContent = "Reading as " + formatted(value, locale, 12, true) + " " + a;
+        parsed.hidden = false;
+      }
       const converted = currency ? exchange(value, rates, a, b) : convertUnit(value, group, a, b);
       output = formatted(converted, locale, currency ? digits(b) : 6, !currency);
       numberToCopy = formatted(converted, locale, currency ? digits(b) : 6, !currency, false).replace("−", "-");

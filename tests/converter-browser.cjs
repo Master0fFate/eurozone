@@ -23,10 +23,11 @@ async function check(browser) {
 
   assert.equal(await result(), "93.50");
   assert.match(await text("stamp"), /ECB · 24 Dec 2026/);
-  await page.keyboard.press("Tab");
+  const advance = browser.browserType().name() === "webkit" && process.platform === "darwin" ? "Alt+Tab" : "Tab";
+  await page.keyboard.press(advance);
   assert.equal(await page.locator(":focus").getAttribute("id"), "format");
   for (const id of ["currency","units","amount","from","swap","to","copy"]) {
-    await page.keyboard.press("Tab");
+    await page.keyboard.press(advance);
     assert.equal(await page.locator(":focus").getAttribute("id"), id);
   }
   await input.fill("$1,234.56");
@@ -114,6 +115,7 @@ async function check(browser) {
   await click("Currency");
   assert.equal(await input.inputValue(), "100");
   await input.fill("123456789012345678901234.56789");
+  assert.match(await text("parsed"), /123\.456\.789\.012/);
   await select("To currency", "IDR");
   await select("Result number format", "eu-ES");
 
