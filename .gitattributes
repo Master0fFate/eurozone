@@ -1,6 +1,12 @@
 * text=auto
 /eurozone text eol=lf
 *.sh text eol=lf
+*.awk text eol=lf
+*.html text eol=lf
+*.cjs text eol=lf
+*.cs text eol=lf
+*.json text eol=lf
+*.svg text eol=lf
 *.command text eol=lf
 *.ps1 text eol=lf
 *.tsv text eol=lf

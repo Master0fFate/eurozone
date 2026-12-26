@@ -9,7 +9,7 @@ using Microsoft.Win32;
 
 [assembly: System.Reflection.AssemblyTitle("Eurozone")]
 [assembly: System.Reflection.AssemblyProduct("Eurozone")]
-[assembly: System.Reflection.AssemblyVersion("3.1.0.0")]
+[assembly: System.Reflection.AssemblyVersion("3.2.0.0")]
 
 namespace Eurozone
 {
@@ -27,6 +27,25 @@ namespace Eurozone
         public static bool SavedOn()
         {
             return File.Exists(ModeFile) && File.ReadAllText(ModeFile).Trim() == "euro";
+        }
+
+        static string ShortcutFile { get { return Path.Combine(Config, "shortcut"); } }
+        public static bool UseControl { get; private set; }
+        public static string Chord { get { return UseControl ? "Ctrl+Shift+4" : "Shift+4"; } }
+
+        public static void SelectShortcut(bool control)
+        {
+            if (UseControl == control) return;
+            Directory.CreateDirectory(Config);
+            string temp = Path.Combine(Config, ".shortcut-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                File.WriteAllText(temp, control ? "ctrl-shift-4" : "shift-4");
+                if (File.Exists(ShortcutFile)) File.Replace(temp, ShortcutFile, null);
+                else File.Move(temp, ShortcutFile);
+                UseControl = control;
+            }
+            finally { if (File.Exists(temp)) File.Delete(temp); }
         }
 
         public static void Save(bool on)
@@ -204,6 +223,7 @@ namespace Eurozone
                     }
                     return Send(hwnd, request);
                 }
+                UseControl = File.Exists(ShortcutFile) && File.ReadAllText(ShortcutFile).Trim() == "ctrl-shift-4";
                 bool restore = command != "--background" && SavedOn();
                 if (command == "--startup" && !restore) { gate.ReleaseMutex(); return 0; }
                 Application.ThreadException += delegate(object sender, ThreadExceptionEventArgs e) {
@@ -279,9 +299,10 @@ namespace Eurozone
 
         public static void Register(IntPtr window)
         {
-            if (RegisterHotKey(window, Id, ShiftNoRepeat, Key4)) return;
+            uint modifiers = Program.UseControl ? ShiftNoRepeat | 2U : ShiftNoRepeat;
+            if (RegisterHotKey(window, Id, modifiers, Key4)) return;
             int error = Marshal.GetLastWin32Error();
-            if (error == 1409) throw new IOException("Shift+4 is already in use. Close the other shortcut app and try again.");
+            if (error == 1409) throw new IOException(Program.Chord + " is already in use. Choose another shortcut or close the conflicting app.");
             throw new Win32Exception(error);
         }
         public static void Release(IntPtr window)

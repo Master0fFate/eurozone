@@ -25,7 +25,7 @@ jobs:
         run: |
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           test "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7.0.1
         with:
           ref: ${{ inputs.tag }}
           persist-credentials: false
@@ -35,7 +35,7 @@ jobs:
           run=$(gh run list --workflow cross-os.yml --branch main --event push --status success --commit "$(git rev-parse HEAD)" --limit 1 --json databaseId --jq '.[0].databaseId')
           [[ "$run" =~ ^[0-9]+$ ]]
           echo "run=$run" >> "$GITHUB_OUTPUT"
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8.0.2
         with:
           name: Eurozone-Windows
           run-id: ${{ steps.build.outputs.run }}
@@ -45,9 +45,10 @@ jobs:
         run: |
           mkdir dist
           cp build/Eurozone.exe dist/Eurozone-Setup.exe
+          cp Eurozone-Converter.html dist/
           git archive --format=zip --prefix=eurozone/ -o "dist/eurozone-$TAG.zip" HEAD
           git archive --format=tar.gz --prefix=eurozone/ -o "dist/eurozone-$TAG.tar.gz" HEAD
           cd dist
-          sha256sum Eurozone-Setup.exe "eurozone-$TAG.tar.gz" "eurozone-$TAG.zip" > SHA256SUMS
+          sha256sum Eurozone-Setup.exe Eurozone-Converter.html "eurozone-$TAG.tar.gz" "eurozone-$TAG.zip" > SHA256SUMS
           cat SHA256SUMS
-          gh release upload "$TAG" Eurozone-Setup.exe "eurozone-$TAG.tar.gz" "eurozone-$TAG.zip" SHA256SUMS
+          gh release upload "$TAG" Eurozone-Setup.exe Eurozone-Converter.html "eurozone-$TAG.tar.gz" "eurozone-$TAG.zip" SHA256SUMS

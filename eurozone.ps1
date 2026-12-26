@@ -1,7 +1,8 @@
 ﻿Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
-$Version = "3.1.0"
+$Version = "3.2.0"
+if ($env:EUROZONE_GUI -eq '1') { [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false) }
 
 $script:UserArgs = New-Object 'System.Collections.Generic.List[string]'
 $script:ConfigDirOverride = $null
@@ -31,6 +32,7 @@ try {
             if ($allArgs.Count -gt 2) { throw "$cmd accepts at most one profile ID" }
         }
         { $_ -in @('', '--help', '-h', '--version', '--list-profiles', '--restore-profile', '--install', '--app', '--menu', '--uninstall', '--status', '--startup', '--on', '--off',
+                '--convert', '--doctor', '--verify-profile', '8',
                 '1', 'euro', 'eur', '2', 'dollar', 'usd', '3', '4', 'quit',
                 '5', 'profile', '6', 'restore-profile', '7') } {
             if ($allArgs.Count -gt 1) { throw "unexpected arguments after $cmd" }
@@ -55,6 +57,7 @@ $AppExe = Join-Path $InstallDir 'Eurozone.exe'
 $Shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'Eurozone.lnk'
 $UninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Eurozone'
 $ModeFile = Join-Path $ConfDir "mode"
+$ShortcutFile = Join-Path $ConfDir "shortcut"
 $ProfileActiveFile = Join-Path $ConfDir "profile.active"
 $ProfileBackupFile = Join-Path $ConfDir "profile.backup.reg"
 $ProfileCatalog = Join-Path $PSScriptRoot "eurozone-profiles.tsv"
@@ -245,20 +248,108 @@ function Export-RegionSnapshot([string]$Path) {
         if ($LASTEXITCODE -ne 0 -or -not [IO.File]::Exists($temporary)) {
             throw 'could not back up the current Windows regional registry; nothing was applied'
         }
+        $null = Read-RegionSnapshot $temporary
         [IO.File]::Move($temporary, $Path)
     } finally {
         if ([IO.File]::Exists($temporary)) { [IO.File]::Delete($temporary) }
     }
 }
 
-function Import-RegionSnapshot([string]$Path) {
-    if (-not [IO.File]::Exists($Path)) { throw "regional snapshot missing: $Path" }
-    if (Test-Path -LiteralPath $InternationalKey) {
-        Remove-Item -LiteralPath $InternationalKey -Recurse -Force
+function Get-RegionFieldNames {
+    return @(
+        'Locale','LocaleName','s1159','s2359','sCountry','sCurrency','sDate','sDecimal','sGrouping',
+        'sLanguage','sList','sLongDate','sMonDecimalSep','sMonGrouping','sMonThousandSep','sNativeDigits',
+        'sNegativeSign','sPositiveSign','sShortDate','sThousand','sTime','sTimeFormat','sShortTime',
+        'sYearMonth','sMonthDay','iCalendarType','iCountry','iCurrDigits','iCurrency','iDate',
+        'iFirstDayOfWeek','iFirstWeekOfYear','iLZero','iMeasure','iNegCurr','iNegNumber','iPaperSize',
+        'iTime','iTimePrefix','iTLZero','iDigits','iIntlCurrDigits','NumShape'
+    )
+}
+
+function Read-RegionSnapshot([string]$Path) {
+    if (-not [IO.File]::Exists($Path)) { throw "Regional snapshot missing: $Path" }
+    $lines = [IO.File]::ReadAllLines($Path)
+    if ($lines.Count -lt 4 -or $lines[0] -ne 'Windows Registry Editor Version 5.00') { throw 'Invalid regional backup header.' }
+    $settings = @{ International = @{}; Geo = @{} }
+    $allowed = @{ International = Get-RegionFieldNames; Geo = @('Name', 'Nation') }
+    $section = ''
+    foreach ($line in $lines) {
+        if ($line.StartsWith('[')) {
+            $section = switch ($line) {
+                '[HKEY_CURRENT_USER\Control Panel\International]' { 'International' }
+                '[HKEY_CURRENT_USER\Control Panel\International\Geo]' { 'Geo' }
+                default { '' }
+            }
+        } elseif ($section -and $line -match '^"([a-zA-Z0-9]+)"=(.*)$') {
+            $name = $Matches[1]
+            $encoded = $Matches[2]
+            if ($name -notin $allowed[$section]) { continue }
+            if ($settings[$section].ContainsKey($name) -or $encoded -notmatch '^"((?:[^"\\]|\\["\\])*)"$') {
+                throw "Unsupported regional backup value for $name."
+            }
+            $settings[$section][$name] = $Matches[1] -replace '\\(["\\])', '$1'
+        }
     }
-    $regExe = Join-Path $env:SystemRoot 'System32\reg.exe'
-    & $regExe import $Path | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "could not import regional snapshot: $Path" }
+    foreach ($required in 'LocaleName','sDecimal','sCurrency','sShortDate','sTimeFormat') {
+        if (-not $settings.International.ContainsKey($required)) { throw "Incomplete regional backup. Missing $required." }
+    }
+    return $settings
+}
+
+function Import-RegionSnapshot([string]$Path) {
+    $settings = Read-RegionSnapshot $Path
+    $allowed = @{ International = Get-RegionFieldNames; Geo = @('Name', 'Nation') }
+    foreach ($section in 'International','Geo') {
+        $pathName = 'Control Panel\International'
+        if ($section -eq 'Geo') { $pathName += '\Geo' }
+        $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($pathName)
+        try {
+            foreach ($name in $allowed[$section]) {
+                if ($settings[$section].ContainsKey($name)) {
+                    $value = $settings[$section][$name]
+                    $key.SetValue($name, $value, [Microsoft.Win32.RegistryValueKind]::String)
+                    if ($key.GetValue($name) -cne $value) { throw "Could not restore $name." }
+                } else {
+                    $key.DeleteValue($name, $false)
+                }
+            }
+        } finally { $key.Dispose() }
+    }
+}
+
+function Assert-RegionPlan($Plan) {
+    foreach ($name in $Plan.Values.Keys) {
+        $actual = Get-ItemPropertyValue -LiteralPath $InternationalKey -Name $name
+        if ([string]$actual -cne [string]$Plan.Values[$name]) { throw "Regional setting differs from $($Plan.Profile.name): $name" }
+    }
+    $locale = Get-ItemPropertyValue -LiteralPath $InternationalKey -Name LocaleName
+    if ($locale -ne $Plan.Culture.Name) { throw 'Windows regional culture differs from the selected profile.' }
+    $nation = Get-ItemPropertyValue -LiteralPath (Join-Path $InternationalKey 'Geo') -Name Nation
+    if ([string]$nation -ne [string]$Plan.Region.GeoId) { throw 'Home country differs from the selected profile.' }
+}
+
+function Confirm-RegionProfile {
+    if (-not [IO.File]::Exists($ProfileActiveFile)) { throw 'No saved Eurozone profile. Apply a country profile first.' }
+    if (-not [IO.File]::Exists($ProfileBackupFile)) { throw 'The regional undo backup is missing.' }
+    $pair = [IO.File]::ReadAllText($ProfileActiveFile).Trim().Split('|')
+    if ($pair.Count -ne 2) { throw 'The saved profile is invalid.' }
+    $plan = Get-RegionPlan $pair[0]
+    if ($plan.Culture.Name -ne $pair[1]) { throw 'The saved profile culture is invalid.' }
+    Assert-RegionPlan $plan
+    Write-Ok ("Windows formats and home country match " + $plan.Profile.name + ".")
+}
+
+function Get-EzShortcut {
+    if ([IO.File]::Exists($ShortcutFile) -and [IO.File]::ReadAllText($ShortcutFile).Trim() -eq 'ctrl-shift-4') {
+        return 'Ctrl+Shift+4'
+    }
+    return 'Shift+4'
+}
+
+function Open-EzConverter {
+    $page = Join-Path $PSScriptRoot 'Eurozone-Converter.html'
+    if (-not [IO.File]::Exists($page)) { throw 'Extract the entire archive or reinstall Eurozone to open the converter.' }
+    Start-Process -FilePath $page
 }
 
 function Send-RegionChangeNotice {
@@ -309,14 +400,7 @@ function Set-RegionProfile([string]$Identifier) {
             New-ItemProperty -LiteralPath $InternationalKey -Name $name -Value $plan.Values[$name] -PropertyType String -Force | Out-Null
         }
         Set-WinHomeLocation -GeoId $plan.Region.GeoId
-        foreach ($name in $plan.Values.Keys) {
-            $actual = Get-ItemPropertyValue -LiteralPath $InternationalKey -Name $name
-            if ([string]$actual -cne [string]$plan.Values[$name]) { throw "regional setting verification failed: $name" }
-        }
-        $locale = Get-ItemPropertyValue -LiteralPath $InternationalKey -Name LocaleName
-        if ($locale -ne $plan.Culture.Name) { throw 'regional culture verification failed' }
-        $nation = Get-ItemPropertyValue -LiteralPath (Join-Path $InternationalKey 'Geo') -Name Nation
-        if ([string]$nation -ne [string]$plan.Region.GeoId) { throw 'home country verification failed' }
+        Assert-RegionPlan $plan
         Save-ProfileActive $plan.Profile.id $plan.Culture.Name
     } catch { Undo-RegionFailure $currentSnapshot $_.Exception.Message }
     Remove-Item -LiteralPath $currentSnapshot -Force -ErrorAction SilentlyContinue
@@ -351,7 +435,7 @@ function Restore-RegionProfile {
     }
     Remove-Item -LiteralPath $currentSnapshot -Force -ErrorAction SilentlyContinue
     Send-RegionChangeNotice
-    Write-Ok 'previous Windows regional registry and home country restored (including removal of added values/keys)'
+    Write-Ok 'previous Windows regional settings and home country restored'
     Write-Ok 'restart apps or sign out and back in if formats do not update'
 }
 
@@ -424,7 +508,7 @@ function Stop-EzApp {
 }
 
 function Install-EzApp {
-    $files = @('eurozone.ps1','eurozone.cmd','eurozone-profiles.tsv')
+    $files = @('eurozone.ps1','eurozone.cmd','eurozone-profiles.tsv','Eurozone-Converter.html')
     $sourceExe = Join-Path $PSScriptRoot 'Eurozone.exe'
     $stage = Join-Path $InstallDir ('.stage-' + [guid]::NewGuid().ToString('N'))
     $null = [IO.Directory]::CreateDirectory($stage)
@@ -454,7 +538,7 @@ function Install-EzApp {
     $link = (New-Object -ComObject WScript.Shell).CreateShortcut($Shortcut)
     $link.TargetPath = $AppExe
     $link.WorkingDirectory = $InstallDir
-    $link.Description = 'Turn Shift+4 euro input on or off'
+    $link.Description = 'Euro shortcut, regional settings and converter'
     $link.IconLocation = "$AppExe,0"
     $link.Save()
     $uninstall = '"{0}" -NoProfile -STA -ExecutionPolicy Bypass -File "{1}" --uninstall' -f $WindowsPowerShell, $InstalledScript
@@ -491,7 +575,8 @@ function Uninstall-EzApp {
     Remove-ItemProperty -LiteralPath $RunKey -Name $RunValue -ErrorAction SilentlyContinue
     if ([IO.File]::Exists($Shortcut)) { [IO.File]::Delete($Shortcut) }
     if ([IO.File]::Exists($ModeFile)) { [IO.File]::Delete($ModeFile) }
-    foreach ($file in 'Eurozone.exe','eurozone-profiles.tsv','eurozone.cmd','eurozone.ps1','config.path') {
+    if ([IO.File]::Exists($ShortcutFile)) { [IO.File]::Delete($ShortcutFile) }
+    foreach ($file in 'Eurozone.exe','Eurozone-Converter.html','eurozone-profiles.tsv','eurozone.cmd','eurozone.ps1','config.path') {
         [IO.File]::Delete((Join-Path $InstallDir $file))
     }
     try { [IO.Directory]::Delete($InstallDir) } catch [IO.IOException] { }
@@ -507,14 +592,14 @@ function Set-KeyboardMode([string]$Mode) {
         if ([IO.File]::Exists($log)) { throw [IO.File]::ReadAllText($log) }
         throw 'Could not change the shortcut. Open Eurozone from Start for details.'
     }
-    if ($Mode -eq 'euro') { Write-Ok 'Shift+4 types €. Eurozone will start when you sign in.' }
-    else { Write-Ok 'Shift+4 restored to the keyboard default. Startup removed.' }
+    if ($Mode -eq 'euro') { Write-Ok ((Get-EzShortcut) + ' types €. Eurozone will start when you sign in.') }
+    else { Write-Ok 'Keyboard default restored. Startup removed.' }
 }
 
-function Show-Doctor {
+function Show-Doctor([switch]$Pause) {
     Write-Host ""
     Write-Ok "version     $Version"
-    Write-Ok ("mode        " + (Get-Mode) + "  " + (Get-Symbol (Get-Mode)))
+    Write-Ok ("mode        " + (Get-Mode) + "  " + (Get-EzShortcut))
     Write-Ok ("mode file   " + $ModeFile)
     Write-Ok ("region      " + (Get-Culture).Name)
     if (Test-Path $ProfileActiveFile) { Write-Ok ("profile     " + (Get-Content $ProfileActiveFile -TotalCount 1).Trim()) }
@@ -525,8 +610,10 @@ function Show-Doctor {
     if ($hp) { Write-Ok "hook        running" } else { Write-Ok "hook        not running" }
     if (Test-EzStartup) { Write-Ok "startup     registered" } else { Write-Ok "startup     not registered" }
     Write-Host ""
-    Write-Host "  press Enter to go back"
-    [void](Read-Host)
+    if ($Pause) {
+        Write-Host "  press Enter to go back"
+        [void](Read-Host)
+    }
 }
 
 function Show-Menu {
@@ -536,11 +623,12 @@ function Show-Menu {
         Write-Banner
         Write-Host ""
         $mode = Get-Mode
+        $keys = Get-EzShortcut
         $hp = Test-EzActive
         $hookTxt = if ($hp) { "hook on" } else { "hook off" }
         $culture = (Get-Culture).Name
         $profile = if (Test-Path $ProfileActiveFile) { (Get-Content $ProfileActiveFile -TotalCount 1).Trim() } else { "none" }
-        Write-Host ("  now  " + $mode + "  Shift+4 -> " + (Get-Symbol $mode) + "   " + $hookTxt)
+        Write-Host ("  now  " + $mode + "  $keys -> " + (Get-Symbol $mode) + "   " + $hookTxt)
         Write-Host ("  region " + $culture + "   profile " + $profile)
         if ($mode -eq 'euro' -and -not (Test-EzAdmin)) { Write-Host "  WARNING  not admin  remap will miss elevated windows" }
         if ($mode -eq 'euro' -and -not $hp) { Write-Host '  WARNING  shortcut inactive. Choose 1 to retry.' }
@@ -553,12 +641,13 @@ function Show-Menu {
         Write-Ez '  7  European setup (recommended; Enter default)'
         Write-Host '     country formats, EUR, 24h, metric, Monday/ISO week, Gregorian, A4'
         Write-Host ''
-        Write-Host ("  1  euro     Shift+4 becomes " + [char]0x20AC + $a1)
-        Write-Host ("  2  dollar   Shift+4 becomes `$ " + $a2)
+        Write-Host ("  1  euro     $keys becomes " + [char]0x20AC + $a1)
+        Write-Host ("  2  off      keyboard default " + $a2)
         Write-Host "  3  doctor"
         Write-Host "  4  quit"
         Write-Host "  5  country / regional format profile"
         Write-Host "  6  restore previous regional settings"
+        Write-Host "  8  currency and unit converter"
         Write-Host ""
         $choice = Read-Host '  choice [7]'
         switch -Regex ($choice.Trim()) {
@@ -573,7 +662,7 @@ function Show-Menu {
             "^3$" {
                 Clear-Host
                 Write-Banner
-                Show-Doctor
+                Show-Doctor -Pause
             }
             "^(4|q|quit|x|exit)$" {
                 return
@@ -585,7 +674,11 @@ function Show-Menu {
                 try { Restore-RegionProfile; $last = "previous regional settings restored" }
                 catch { $last = "restore failed: " + $_.Exception.Message }
             }
-            default { $last = 'press Enter for European setup, or type 1-7' }
+            "^8$" {
+                try { Open-EzConverter; $last = 'converter opened in your browser' }
+                catch { $last = $_.Exception.Message }
+            }
+            default { $last = 'press Enter for European setup, or type 1-8' }
         }
     }
 }
@@ -596,12 +689,15 @@ function Show-EzHelp {
     Write-Host '  --preview [ID]     read-only samples and scope (default IE-EN)'
     Write-Host '  --profile ID       same complete setup, explicit country/profile'
     Write-Host '  --list-profiles    list country/profile IDs and locale codes'
-    Write-Host '  --restore-profile restore the original regional registry and home country'
+    Write-Host '  --verify-profile   check the saved regional profile against Windows'
+    Write-Host '  --restore-profile  restore original Windows formats and home country'
+    Write-Host '  --convert          open the offline currency and unit converter'
+    Write-Host '  --doctor           show regional, keyboard and startup diagnostics'
     Write-Host '  --help             show this help without writes'
     Write-Host '  --version          print the version'
     Write-Host '  --install | --app  install or update for this user, optionally open the app'
     Write-Host '  --uninstall        remove app and startup, keeping regional settings and backup'
-    Write-Host '  --on | --off       enable or disable Shift+4 and sign-in startup (euro | dollar)'
+    Write-Host '  --on | --off       enable or disable the selected shortcut and sign-in startup (euro | dollar)'
     Write-Host '  --status           check the live shortcut (exit 0 on, 1 off)'
     Write-Host '  no command         menu (Enter: European setup; preview then confirmation)'
     Write-Host '  --config-dir PATH / --install-dir PATH: optional per-user storage paths'
@@ -633,9 +729,12 @@ try {
             Start-Process -FilePath $AppExe -WorkingDirectory $InstallDir -ArgumentList '--app'
         }
         '--uninstall' { Uninstall-EzApp }
+        '--verify-profile' { Confirm-RegionProfile }
+        '--doctor' { Show-Doctor }
+        { $_ -in @('--convert', '8') } { Open-EzConverter }
         '--status' {
-            if (Test-EzActive) { Write-Ok 'Shift+4 is on' }
-            else { Write-Host 'Shift+4 is off'; exit 1 }
+            if (Test-EzActive) { Write-Ok ((Get-EzShortcut) + ' is on') }
+            else { Write-Host 'Shortcut is off'; exit 1 }
         }
         '--startup' {
             if ((Get-Mode) -eq 'euro') { Set-KeyboardMode 'euro' }
@@ -643,7 +742,7 @@ try {
         }
         { $_ -in @('1', 'euro', 'eur', '--on') } { Set-KeyboardMode 'euro' }
         { $_ -in @('2', 'dollar', 'usd', '--off') } { Set-KeyboardMode 'dollar' }
-        '3' { Write-Banner; Show-Doctor }
+        '3' { Write-Banner; Show-Doctor -Pause }
         { $_ -in @('4', 'quit') } { }
         { $_ -in @('', '--menu') } { Show-Menu }
     }

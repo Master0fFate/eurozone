@@ -13,14 +13,14 @@ namespace Eurozone
         {
             if (interactive) Application.EnableVisualStyles();
             const string prompt = "Install or update Eurozone for your Windows account?\n\n" +
-                "You can turn Shift+4 on or off from Start. Regional settings stay unchanged.";
+                "Open Eurozone from Start to toggle the euro shortcut or convert currencies and units. Regional settings stay unchanged.";
             if (interactive && MessageBox.Show(prompt, "Eurozone Setup", MessageBoxButtons.OKCancel,
                                MessageBoxIcon.Information) != DialogResult.OK) return 0;
             string stage = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "Eurozone-" + Guid.NewGuid().ToString("N"))).FullName;
             try
             {
                 var assembly = Assembly.GetExecutingAssembly();
-                foreach (string name in new[] { "eurozone.ps1", "eurozone.cmd", "eurozone-profiles.tsv" })
+                foreach (string name in new[] { "eurozone.ps1", "eurozone.cmd", "eurozone-profiles.tsv", "Eurozone-Converter.html" })
                 {
                     using (var input = assembly.GetManifestResourceStream(name))
                     using (var output = File.Create(Path.Combine(stage, name)))
@@ -34,9 +34,10 @@ namespace Eurozone
                 };
                 using (var child = Process.Start(info))
                 {
+                    string output = child.StandardOutput.ReadToEnd();
                     child.WaitForExit();
                     if (child.ExitCode != 0)
-                        throw new IOException("Setup failed. " + child.StandardOutput.ReadToEnd().Trim());
+                        throw new IOException("Setup failed. " + output.Trim());
                 }
             }
             finally { Directory.Delete(stage, true); }

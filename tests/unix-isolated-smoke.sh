@@ -9,6 +9,7 @@ export XDG_CACHE_HOME="$tmp/cache"
 export XDG_DATA_HOME="$tmp/data"
 export EZ_TEST_STATE="$tmp/state"
 export DBUS_SESSION_BUS_ADDRESS='unix:path=/eurozone-test-only'
+export XDG_CURRENT_DESKTOP=GNOME
 export LC_ALL=C
 mkdir -p "$HOME" "$tmp/bin" "$EZ_TEST_STATE"
 export PATH="$tmp/bin:$PATH"
@@ -93,6 +94,10 @@ reject --setup DE stray
 reject --preview DE stray
 reject --restore-profile stray
 reject --not-an-option
+reject --verify-profile
+for arg in --off --on --status --startup --install --uninstall --menu --app --altgr --convert --doctor --verify-profile; do
+  reject "$arg" stray
+done
 [ ! -e "$XDG_CONFIG_HOME" ] || fail 'read-only or rejected command created config'
 [ ! -e "$XDG_CACHE_HOME" ] || fail 'read-only or rejected command created cache'
 [ ! -e "$XDG_DATA_HOME" ] || fail 'read-only or rejected command installed startup'
@@ -108,6 +113,11 @@ grep -q 'then run this setup again' "$tmp/missing.log" || fail 'missing locale h
 if EZ_TEST_CURRENCY=BGN run --setup DE > "$tmp/currency.log" 2>&1; then fail 'stale non-euro locale accepted'; fi
 [ ! -f "$EZ_TEST_STATE/org.gnome.system.locale.region" ] || fail 'stale currency changed GNOME'
 
+EZ_TEST_OS=Plan9 reject --on
+XDG_SESSION_TYPE=wayland reject --on
+XDG_SESSION_TYPE=x11 DISPLAY=:1 reject --on
+[ ! -e "$XDG_CONFIG_HOME/eurozone/mode" ] || fail 'saved mode before backend succeeded'
+[ ! -e "$XDG_CONFIG_HOME/autostart" ] || fail 'registered broken shortcut at sign-in'
 unset LC_ALL
 region_file="$EZ_TEST_STATE/org.gnome.system.locale.region"
 clock_file="$EZ_TEST_STATE/org.gnome.desktop.interface.clock-format"
@@ -119,6 +129,7 @@ printf '# prior user config\nLC_NUMERIC=before-profile\n' > "$environment_file"
 cp "$environment_file" "$tmp/original-environment"
 
 run --setup DE
+run --verify-profile
 [ "$(cat "$region_file")" = "'de_DE.UTF-8'" ] || fail 'GNOME region not set'
 [ "$(tr -d "'" < "$clock_file")" = 24h ] || fail 'GNOME clock not 24h'
 grep -q '^LC_MONETARY=de_DE.UTF-8$' "$environment_file"
@@ -148,6 +159,7 @@ run --restore-profile
 cmp "$tmp/original-environment" "$environment_file"
 [ ! -e "$XDG_CONFIG_HOME/eurozone/profile.active" ] || fail 'active marker survived restore'
 reject --restore-profile
+reject --verify-profile
 
 rm "$environment_file"
 run --setup
