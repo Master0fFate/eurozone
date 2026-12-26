@@ -14,6 +14,10 @@ const display = (amount, digits = 2, locale = "en-US") => formatted(amount, loca
 const money = (input, a, b, digits) => display(exchange(decimal(input), rates, a, b), digits);
 
 test("ECB units per euro and fixed conversion factors", () => {
+  const xml = fs.readFileSync(path.join(__dirname, "fixtures", "ecb-daily-2026-12-24.xml"), "utf8");
+  const actual = Object.fromEntries([...xml.matchAll(/currency='([A-Z]{3})' rate='([0-9.]+)'/g)].map(([,code,rate]) => [code,rate]));
+  assert.equal(snapshot.date, xml.match(/<Cube time='([0-9-]+)'/)[1]);
+  assert.deepEqual({...snapshot.rates}, actual);
   assert.equal(Object.keys(snapshot.rates).length, 29);
   assert.equal(Object.keys(legacy).length, 21);
   assert.equal(money("100", "USD", "EUR"), "93.50");

@@ -47,6 +47,10 @@ async function check(browser) {
   await page.getByRole("button", {name: /Whole/}).click();
   assert.equal(await result(), "1.153,81");
   assert.equal(await input.inputValue(), "1,234");
+  await click("Units");
+  await click("Currency");
+  assert.equal(await result(), "1.153,81");
+  assert.equal(await page.locator("#whole").getAttribute("aria-pressed"), "true");
   await input.fill("");
   assert.equal(await result(), "—");
   await input.fill("£100");
@@ -64,16 +68,15 @@ async function check(browser) {
   assert.match(await result(), /^\d{2}\.\d{3}$/);
   await select("To currency", "EUR");
 
-  const rates = fs.readFileSync(file, "utf8").split("const legacy")[0].split("const snapshot =")[1];
-  const codes = [...rates.matchAll(/([A-Z]{3}): "([\d.]+)"/g)];
-  const entries = codes.map(([, code, value]) => '<Cube currency="' + code + '" rate="' + (code === "USD" ? "2" : value) + '"/>').join("");
-  assert.equal(codes.length, 29);
-  const xml = '<gesmes:Envelope xmlns:gesmes="http://www.gesmes.org/xml/2002-08-01" xmlns="http://www.ecb.int/vocabulary/2002-08-01/eurofxref">' +
-    '<Cube><Cube time="2026-12-24">' + entries + '</Cube></Cube></gesmes:Envelope>';
+  const daily = fs.readFileSync(path.join(__dirname, "fixtures", "ecb-daily-2026-12-24.xml"), "utf8");
+  const xml = daily.replace("rate='1.0695'", 'rate="2"');
   const upload = async value => {
     await page.locator("#import").setInputFiles({ name: "daily.xml", mimeType: "application/xml", buffer: Buffer.from(value) });
     await page.waitForFunction(() => !document.getElementById("import").disabled);
   };
+  await upload(daily);
+  assert.match(await text("stamp"), /Imported/);
+  assert.equal(await result(), "93,50");
   await upload(xml);
   assert.match(await text("stamp"), /Imported/);
   assert.equal(await result(), "50,00");
