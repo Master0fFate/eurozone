@@ -87,7 +87,7 @@ try {
     $invalidCases = @(
         @('--profile'), @('--setup','DE','stray'), @('--preview','DE','stray'),
         @('--restore-profile','stray'), @('--list-profiles','stray'),
-        @('--install','bad'), @('--off','bad'), @('--app','bad'), @('--uninstall','bad'), @('--unknown'), @('--config-dir'), @('--install-dir'),
+        @('--verify-profile','bad'), @('--convert','bad'), @('--doctor','bad'), @('--install','bad'), @('--off','bad'), @('--app','bad'), @('--uninstall','bad'), @('--unknown'), @('--config-dir'), @('--install-dir'),
         @('--profile','--help'), @('--preview','--help'),
         @('--config-dir','one','--config-dir','two','--help')
     )
@@ -95,13 +95,52 @@ try {
         $null = & $hostExe -NoProfile -File $parserPath @case
         Assert ($LASTEXITCODE -ne 0) ('Parser accepted: ' + ($case -join ' '))
     }
-    foreach ($case in @(@('--preview','DE'), @('--version'), @('--install'), @('--uninstall'), @('--on'), @('--off'), @('--app'), @('--status'), @('7'), @('restore-profile'))) {
+    foreach ($case in @(@('--preview','DE'), @('--version'), @('--install'), @('--uninstall'), @('--on'), @('--off'), @('--app'), @('--status'), @('--verify-profile'), @('--doctor'), @('--convert'), @('7'), @('restore-profile'))) {
         $null = & $hostExe -NoProfile -File $parserPath @case
         Assert ($LASTEXITCODE -eq 0) ('Parser rejected: ' + ($case -join ' '))
     }
     Assert (-not (Test-Path $ConfDir)) 'Argument parsing created configuration'
 
+    $sample = Join-Path $tempRoot 'registry.reg'
+    $sampleRegistry = @'
+Windows Registry Editor Version 5.00
+
+[HKEY_CURRENT_USER\Control Panel\International]
+"LocaleName"="es-ES"
+"sDecimal"=","
+"sCurrency"="EUR"
+"sShortDate"="dd\\MM\\yyyy"
+"sTimeFormat"="h \"h\" mm"
+"sPositiveSign"=""
+"not-owned"=dword:00000002
+
+[HKEY_CURRENT_USER\Control Panel\International\Geo]
+"Nation"="217"
+"Name"="ES"
+
+[HKEY_CURRENT_USER\Control Panel\International\User Profile]
+"LocaleName"="wrong"
+[HKEY_CURRENT_USER\Software\Test]
+"sDecimal"="wrong"
+'@
+    [IO.File]::WriteAllText($sample, $sampleRegistry, [Text.Encoding]::Unicode)
+    $read = Read-RegionSnapshot $sample
+    Assert ($read.International.LocaleName -ceq 'es-ES' -and $read.International.sDecimal -ceq ',') 'Included unrelated sections'
+    Assert ($read.International.sTimeFormat -ceq 'h "h" mm' -and $read.International.sShortDate -ceq 'dd\MM\yyyy') 'Escaped text decoded incorrectly'
+    Assert ($read.International.sPositiveSign -ceq '' -and $read.Geo.Name -ceq 'ES') 'Missing empty string or country'
+    Assert (-not $read.International.ContainsKey('not-owned')) 'Unowned registry name included'
+    foreach ($name in $plan.Values.Keys) {
+        Assert ($name -in (Get-RegionFieldNames)) "No restoration rule for $name"
+    }
+    foreach ($malformed in @('empty', $sampleRegistry.Replace('sDecimal','sDecimalMissing'),
+        $sampleRegistry.Replace('"sCurrency"="EUR"', '"sCurrency"=dword:00000001'))) {
+        [IO.File]::WriteAllText($sample, $malformed, [Text.Encoding]::Unicode)
+        Expect-Failure { Read-RegionSnapshot $sample } 'Malformed regional snapshot accepted'
+    }
+    Expect-Failure { Confirm-RegionProfile } 'Verification accepted a missing profile'
+
     Set-RegionProfile 'IE-EN'
+    Confirm-RegionProfile
     Assert (Test-Path $ProfileBackupFile) 'Baseline not saved'
     Assert ($script:Notices -eq 1) 'Apply did not notify running applications'
     $backupBytes = [Convert]::ToBase64String([IO.File]::ReadAllBytes($ProfileBackupFile))
@@ -116,6 +155,10 @@ try {
     Set-RegionProfile 'FR'
     Assert ($script:FakeRegistry["$InternationalKey|LocaleName"] -eq 'fr-FR') 'Profile switch did not apply culture'
     Assert ([Convert]::ToBase64String([IO.File]::ReadAllBytes($ProfileBackupFile)) -eq $backupBytes) 'Successful switch replaced original backup'
+    Confirm-RegionProfile
+    $script:FakeRegistry["$InternationalKey|iMeasure"] = '1'
+    Expect-Failure { Confirm-RegionProfile } 'Verification missed a manual change to measurement units'
+    $script:FakeRegistry["$InternationalKey|iMeasure"] = '0'
     $second = State
     $script:FailImport = $true
     Expect-Failure { Restore-RegionProfile } 'Injected restore failure was swallowed'

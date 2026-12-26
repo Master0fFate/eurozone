@@ -56,6 +56,10 @@ try {
     if (Test-Path $configDir) { throw 'Preview created config directory' }
     Invoke-Eurozone @('--setup')
     Assert-European (Get-NativeRegionState) 'en-IE'
+    Invoke-Eurozone @('--verify-profile')
+    Set-ItemProperty -LiteralPath $international -Name iMeasure -Value '1'
+    & $windowsPowerShell -NoProfile -ExecutionPolicy Bypass -File $scriptPath --verify-profile --config-dir $configDir
+    if ($LASTEXITCODE -eq 0) { throw 'Verification missed a manual change' }
     if (-not (Test-Path $backupFile)) { throw 'No regional backup' }
     $backupHash = (Get-FileHash $backupFile).Hash
     if (Test-Path $installDir) { throw 'Regional setup installed keyboard startup' }
@@ -65,7 +69,15 @@ try {
     if ((Get-FileHash $backupFile).Hash -ne $backupHash) { throw 'Switch overwrote original backup' }
     if ((Get-WinUserLanguageList | ConvertTo-Json -Depth 5 -Compress) -ne $languageBefore -or (Get-TimeZone).Id -ne $timezoneBefore) { throw 'Language/input/timezone changed' }
 
+    $unrelated = Join-Path $international 'EurozoneTestUnrelated'
+    $null = New-Item -Path $unrelated
+    Set-ItemProperty -LiteralPath $unrelated -Name test -Value 'keep me'
+    Set-ItemProperty -LiteralPath $international -Name EurozoneTestOtherValue -Value 'do not touch'
     Invoke-Eurozone @('--restore-profile')
+    if ((Get-ItemPropertyValue -LiteralPath $unrelated -Name test) -ne 'keep me' -or
+        (Get-ItemPropertyValue -LiteralPath $international -Name EurozoneTestOtherValue) -ne 'do not touch') { throw 'Restore changed unrelated registry entries' }
+    Remove-Item -LiteralPath $unrelated -Force
+    Remove-ItemProperty -LiteralPath $international -Name EurozoneTestOtherValue
     if ((Get-NativeRegionState | ConvertTo-Json -Compress) -ne $before) { throw 'Restore did not return all regional values to the baseline' }
     if (Test-Path $backupFile) { throw 'Successful restore kept consumed backup' }
 
@@ -106,7 +118,7 @@ try {
     $installer = [Diagnostics.Process]::Start($info)
     if (-not $installer.WaitForExit(30000) -or $installer.ExitCode -ne 0) { throw 'Standalone setup failed' }
     $defaultDir = Join-Path $tempRoot 'eurozone'
-    foreach ($file in 'eurozone.ps1','eurozone.cmd','eurozone-profiles.tsv') {
+    foreach ($file in 'eurozone.ps1','eurozone.cmd','eurozone-profiles.tsv','Eurozone-Converter.html') {
         if ((Get-FileHash (Join-Path $defaultDir $file)).Hash -ne (Get-FileHash (Join-Path $repoRoot $file)).Hash) {
             throw "Wrong embedded payload: $file"
         }
@@ -118,6 +130,7 @@ try {
     $registration = Get-ItemProperty -LiteralPath $uninstallKey
     if ($registration.InstallLocation -ne $installDir -or $registration.UninstallString -notmatch '--uninstall') { throw "Installed Apps registration failed. Expected $installDir, found $($registration.InstallLocation) and $($registration.UninstallString)" }
     if ((New-Object -ComObject WScript.Shell).CreateShortcut($shortcut).TargetPath -ne $exe) { throw 'Missing Start menu target' }
+    if ($registration.DisplayVersion -ne '3.2.0' -or [Diagnostics.FileVersionInfo]::GetVersionInfo($exe).ProductVersion -notlike '3.2.0*') { throw 'Installer and app versions are not 3.2.0' }
     Assert-NoStartup
     Run-App '--status' 1
     Add-Type -TypeDefinition @'
@@ -135,11 +148,21 @@ public static class Probe {
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
     [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr h, int id, IntPtr w, IntPtr l);
     public static IntPtr Button(IntPtr window) { return FindWindowEx(window, IntPtr.Zero, null, "Turn off"); }
-    public static void Press() {
+    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, int id, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr h, int id);
+    [DllImport("user32.dll")] public static extern int GetWindowThreadProcessId(IntPtr h, out int id);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, System.Text.StringBuilder text, int limit);
+    [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr h, System.Text.StringBuilder text, int limit);
+    public static IntPtr Find(IntPtr parent, IntPtr after, string title) {
+        return FindWindowEx(parent, after, null, String.IsNullOrEmpty(title) ? null : title);
+    }
+    public static void Press(bool control) {
+        if (control) keybd_event(0x11, 0, 0, UIntPtr.Zero);
         keybd_event(0x10, 0, 0, UIntPtr.Zero);
         keybd_event(0x34, 0, 0, UIntPtr.Zero);
         keybd_event(0x34, 0, 2, UIntPtr.Zero);
         keybd_event(0x10, 0, 2, UIntPtr.Zero);
+        if (control) keybd_event(0x11, 0, 2, UIntPtr.Zero);
     }
 }
 '@
@@ -182,37 +205,104 @@ public static class Probe {
     Open-Window
 
     Add-Type -AssemblyName System.Windows.Forms
-    $form = [Windows.Forms.Form]::new()
-    $box = [Windows.Forms.TextBox]::new()
-    $form.Controls.Add($box)
-    $form.Show()
-    [void][Probe]::SetForegroundWindow($form.Handle)
-    [void]$box.Focus()
-    [Windows.Forms.Application]::DoEvents()
-    try {
-        if ([Probe]::GetForegroundWindow() -eq $form.Handle -and $box.Focused) {
-            [Probe]::Press()
-            for ($i = 0; $i -lt 50 -and -not $box.Text; $i++) {
-                Start-Sleep -Milliseconds 40
-                [Windows.Forms.Application]::DoEvents()
-            }
-            if ($box.Text -cne [string][char]0x20ac) { throw "Shift+4 typed '$($box.Text)' instead of euro" }
-            'Windows end-to-end Shift+4 typed U+20AC PASS'
-        } else { Write-Warning 'No foreground desktop. Skipping synthetic keystroke only.' }
-    } finally { $form.Dispose() }
+    function Test-Typing([bool]$Control) {
+        $form = [Windows.Forms.Form]::new()
+        $box = [Windows.Forms.TextBox]::new()
+        $form.Controls.Add($box)
+        $form.Show()
+        [void][Probe]::SetForegroundWindow($form.Handle)
+        [void]$box.Focus()
+        [Windows.Forms.Application]::DoEvents()
+        try {
+            if ([Probe]::GetForegroundWindow() -eq $form.Handle -and $box.Focused) {
+                [Probe]::Press($Control)
+                for ($i = 0; $i -lt 50 -and -not $box.Text; $i++) {
+                    Start-Sleep -Milliseconds 40
+                    [Windows.Forms.Application]::DoEvents()
+                }
+                if ($box.Text -cne [string][char]0x20ac) { throw "Shift+4 typed '$($box.Text)' instead of euro" }
+                "Windows end-to-end (Control=$Control) Shift+4 typed U+20AC PASS"
+            } else { Write-Warning 'No foreground desktop. Skipping synthetic keystroke only.' }
+        } finally { $form.Dispose() }
+    }
+    Test-Typing $false
 
-    $window = $hostApp.MainWindowHandle
-    $rect = [int[]]::new(4)
-    if (-not [Probe]::GetClientRect($window, $rect)) { throw 'Missing app client area' }
-    if ($env:GITHUB_ACTIONS -eq 'true') {
+    function Save-Window([IntPtr]$Handle, [string]$Name) {
+        $rect = [int[]]::new(4)
+        if (-not [Probe]::GetClientRect($Handle, $rect)) { throw 'Missing app client area' }
+        if ($env:GITHUB_ACTIONS -ne 'true') { return }
         $bitmap = [Drawing.Bitmap]::new($rect[2], $rect[3])
         $graphics = [Drawing.Graphics]::FromImage($bitmap)
         $dc = $graphics.GetHdc()
-        try { $printed = [Probe]::PrintWindow($window, $dc, 1) }
+        try { $printed = [Probe]::PrintWindow($Handle, $dc, 1) }
         finally { $graphics.ReleaseHdc($dc); $graphics.Dispose() }
-        if ($printed) { $bitmap.Save((Join-Path $repoRoot 'Eurozone-window.png'), [Drawing.Imaging.ImageFormat]::Png) }
+        if ($printed) { $bitmap.Save((Join-Path $repoRoot $Name), [Drawing.Imaging.ImageFormat]::Png) }
         $bitmap.Dispose()
     }
+    function Wait-Dialog([string]$ClassName) {
+        for ($i = 0; $i -lt 100; $i++) {
+            $handle = [IntPtr]::Zero
+            do {
+                $handle = [Probe]::Find([IntPtr]::Zero, $handle, 'Eurozone regional settings')
+                if ($handle -eq [IntPtr]::Zero) { break }
+                $owner = 0
+                [void][Probe]::GetWindowThreadProcessId($handle, [ref]$owner)
+                $class = [Text.StringBuilder]::new(256)
+                [void][Probe]::GetClassName($handle, $class, 256)
+                if ($owner -eq $hostApp.Id -and $class.ToString() -like $ClassName -and [Probe]::IsWindowVisible($handle)) { return $handle }
+            } while ($true)
+            Start-Sleep -Milliseconds 80
+        }
+        throw "Regional dialog $ClassName did not appear"
+    }
+    function Press-Button([IntPtr]$Parent, [string]$Text) {
+        $buttonHandle = [Probe]::Find($Parent, [IntPtr]::Zero, $Text)
+        if ($buttonHandle -eq [IntPtr]::Zero -or -not [Probe]::PostMessage($buttonHandle, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)) {
+            throw "Could not click $Text"
+        }
+    }
+    function Wait-ForRegionResult([string]$Expected) {
+        for ($i = 0; $i -lt 200; $i++) {
+            $messages = @()
+            $child = [IntPtr]::Zero
+            do {
+                $child = [Probe]::Find($dialog, $child, $null)
+                if ($child -eq [IntPtr]::Zero) { break }
+                $caption = [Text.StringBuilder]::new(1024)
+                [void][Probe]::GetWindowText($child, $caption, 1024)
+                $messages += $caption.ToString()
+            } while ($true)
+            if ($messages -like $Expected) { return }
+            Start-Sleep -Milliseconds 100
+        }
+        throw "Regional dialog did not report $Expected. Last visible messages were $($messages -join ' | ')"
+    }
+    function Confirm-Dialog {
+        $question = Wait-Dialog '#32770'
+        $confirm = [Probe]::GetDlgItem($question, 1)
+        if ($confirm -eq [IntPtr]::Zero -or -not [Probe]::PostMessage($confirm, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)) {
+            throw 'Missing OK for confirmation'
+        }
+    }
+    $window = $hostApp.MainWindowHandle
+    Save-Window $window 'Eurozone-window.png'
+    if ([Probe]::Find($window, [IntPtr]::Zero, 'Converter') -eq [IntPtr]::Zero) { throw 'Missing converter' }
+    Press-Button $window 'Regional settings'
+    $dialog = Wait-Dialog 'WindowsForms*'
+    Save-Window $dialog 'Eurozone-region.png'
+    Press-Button $dialog 'Apply'
+    Confirm-Dialog
+    Wait-ForRegionResult 'Applied Ireland*'
+    Assert-European (Get-NativeRegionState) 'en-IE'
+    Press-Button $dialog 'Check saved'
+    Wait-ForRegionResult 'Windows formats and home country match*'
+    Run-App '--status'
+    Press-Button $dialog 'Restore'
+    Confirm-Dialog
+    Wait-ForRegionResult 'Original formats restored*'
+    if ((Get-NativeRegionState | ConvertTo-Json -Compress) -ne $before) { throw 'App failed to restore original settings' }
+    [void][Probe]::SendMessage($dialog, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
+    'Windows native region picker, verification, restore and live hotkey PASS'
     $button = [Probe]::Button($window)
     if ($button -eq [IntPtr]::Zero) { throw 'Missing Turn off button' }
     [void][Probe]::SendMessage($button, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)
@@ -234,6 +324,22 @@ public static class Probe {
     Assert-NoStartup
     if (-not [Probe]::RegisterHotKey([IntPtr]::Zero, 51, 4, 0x34)) { throw 'Off did not release the shortcut' }
     [void][Probe]::UnregisterHotKey([IntPtr]::Zero, 51)
+    $alternate = [Probe]::Find($window, [IntPtr]::Zero, 'Use Ctrl + Shift + 4 to keep Shift + 4 free')
+    if ($alternate -eq [IntPtr]::Zero) { throw 'Missing alternate shortcut selection' }
+    [void][Probe]::SendMessage($alternate, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)
+    if ((Get-Content (Join-Path $configDir 'shortcut')) -ne 'ctrl-shift-4') { throw 'Alternate shortcut not saved' }
+    Run-App '--on'
+    Run-App '--shutdown'
+    if (-not $hostApp.WaitForExit(5000)) { throw 'Could not stop app for sign-in check' }
+    $hostApp = [Diagnostics.Process]::Start($exe, '--startup')
+    Wait-Active
+    if ([Probe]::RegisterHotKey([IntPtr]::Zero, 51, 6, 0x34)) { throw 'Ctrl+Shift+4 not reserved after sign-in' }
+    if (-not [Probe]::RegisterHotKey([IntPtr]::Zero, 51, 4, 0x34)) { throw 'Alternate mode still holds Shift+4' }
+    [void][Probe]::UnregisterHotKey([IntPtr]::Zero, 51)
+    Test-Typing $true
+    Open-Window
+    Run-App '--off'
+    'Windows alternate Ctrl+Shift+4, sign-in and preservation of Shift+4 PASS'
     [void][Probe]::SendMessage($hostApp.MainWindowHandle, 0x0112, [IntPtr]0xF060, [IntPtr]::Zero)
     if (-not $hostApp.WaitForExit(5000)) { throw 'Closing with the shortcut off left a process' }
     Run-App '--startup'
@@ -245,6 +351,7 @@ public static class Probe {
     Invoke-Eurozone @('--uninstall') -Installed
     Assert-NoStartup
     if ((Test-Path $shortcut) -or (Test-Path $uninstallKey) -or (Test-Path $exe) -or (Test-Path $modeFile)) { throw 'Uninstall incomplete' }
+    if ((Test-Path (Join-Path $configDir 'shortcut')) -or (Test-Path (Join-Path $installDir 'Eurozone-Converter.html'))) { throw 'Uninstall left shortcut preference or converter' }
     if ((Get-Content $backupFile) -ne 'preserve this backup') { throw 'Uninstall lost regional backup' }
     'Windows native regional settings, app install, conflict, restart, on/off, upgrade and uninstall PASS'
 } finally {

@@ -1,0 +1,757 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>Eurozone · Currency and unit converter</title>
+<style>
+:root {
+  color-scheme: light;
+  --ink: #132849;
+  --muted: #4e6078;
+  --blue: #164fc7;
+  --line: #c7d3e2;
+  --paper: #f2f5f9;
+  --gold: #ffdb62;
+  --gutter: clamp(1.05rem, 4vw, 2rem);
+  --amount: clamp(2.2rem, 6vw, 3.25rem);
+}
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body {
+  background: var(--paper);
+  color: var(--ink);
+  font: 1rem/1.45 "Segoe UI", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+a { color: #0c48bd; text-underline-offset: .2em; display: inline-block; min-height: 1.6rem }
+button, select, input { font: inherit; color: inherit; min-width: 0; border: 0; margin: 0; background: none }
+button, select, summary { cursor: pointer }
+button, .file { display: inline-flex; gap: .45rem; align-items: center; justify-content: center; font-weight: 600 }
+button { padding: .5rem .85rem; border-radius: .6rem }
+button:hover, .file:hover { background-color: #e0e9fa }
+:focus-visible, .file:focus-within, .picker:focus-within, .format:focus-within {
+  outline: 3px solid #1660d1; outline-offset: 3px;
+}
+svg { flex-shrink: 0; vertical-align: middle }
+header, main { max-width: 45rem; margin: auto; width: calc(100% - 2rem) }
+header, .heading, .row, .subrow, .rate, summary, .actions {
+  display: flex; align-items: center; justify-content: space-between; gap: .75rem; flex-wrap: wrap;
+}
+header { padding: 1.5rem 0 }
+.brand { display: inline-flex; align-items: center; gap: .58rem; font-size: 1.25rem; font-weight: 700; letter-spacing: -.035em }
+.format { position: relative; padding: .5rem 0; color: var(--muted); font-size: .875rem; display: flex; align-items: center; gap: .45rem; border-radius: .3rem; max-width: 100% }
+.format select { opacity: 0; position: absolute; inset: 0; width: 100%; height: 100%; background: white; color: var(--ink) }
+#formatValue { color: var(--ink); font-weight: 650; font-variant-numeric: tabular-nums }
+.format select:focus { outline: none }
+main { margin-top: clamp(1rem, 6vh, 4.5rem); padding-bottom: 2rem }
+.heading { margin: 0 0 1.25rem }
+h1 { margin: 0; font-size: clamp(1.85rem, 4vw, 2.25rem); letter-spacing: -.04em; line-height: 1.2 }
+.switch { display: flex; background: #e3eaf3; padding: .24rem; border-radius: .75rem; font-size: .94rem }
+.switch button { padding: .5rem 1.05rem }
+.switch [aria-pressed=true] { color: #0b42b6; background: white; box-shadow: 0 1px 5px #1a385a25 }
+#measurement { font-weight: 600; border: 1px solid var(--line); padding: .6rem; border-radius: .6rem; background: white; width: 100%; margin-bottom: 1rem }
+.card { border-radius: 1.45rem; background: white; box-shadow: 0 8px 25px #1939640c, 0 1px 3px #1939641a }
+.panel { padding: 1.65rem var(--gutter) 2rem; position: relative; isolation: isolate }
+.caption { display: block; font-size: .96rem; font-weight: 600; color: var(--muted) }
+.row { margin: .55rem 0 0; flex-wrap: nowrap; gap: 1rem }
+.subrow { min-height: 2.45rem; justify-content: flex-end; gap: .5rem }
+#amount, output {
+  display: block; width: 100%; min-width: 0; flex: 1; padding: 0;
+  line-height: 1.2; font-size: var(--amount); font-weight: 600;
+  letter-spacing: -.035em; font-variant-numeric: tabular-nums;
+}
+#amount { border-bottom: 2px solid #e3eaf3; border-radius: 0; background: white }
+#amount:hover { border-color: #6d8cc1 }
+#amount:focus { border-color: var(--blue); outline: none }
+#amount::placeholder { color: #637289 }
+#amount[aria-invalid=true] { border-color: #a32025 }
+#amount.long, output.long { font-size: calc(var(--amount) * .64); line-height: 1.87 }
+#amount.verylong, output.verylong { font-size: 1.35rem; letter-spacing: 0; line-height: 1.5 }
+.picker {
+  position: relative; display: inline-flex; align-items: center; gap: .8rem;
+  font-size: 1.25rem; font-weight: 650; border: 1px solid var(--line); border-radius: .8rem;
+  padding: .74rem 1rem; min-width: 7.6rem; justify-content: space-between; flex-shrink: 0;
+}
+.picker select, .file input { opacity: 0; position: absolute; inset: 0; width: 100%; height: 100%; cursor: pointer }
+.picker select { color: var(--ink); background: white; font-size: 1rem }
+.picker:hover { background: var(--paper); border-color: #7195c9 }
+.fullname { color: var(--muted); font-size: .9rem; text-align: right }
+#issue { color: #a32025; font-weight: 500; margin: .5rem 0 }
+#options { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: .8rem }
+#options button { background: #e3ecff; color: #0b42b6 }
+#options button:hover { background: #d3e3ff }
+#options button[aria-pressed=true] { background: var(--blue); color: white }
+#issue.resolved { color: var(--muted) }
+#swap {
+  color: var(--ink); background: var(--gold); border-radius: 50%; width: 3.1rem; height: 3.1rem;
+  padding: 0; position: absolute; bottom: -1.55rem; left: var(--gutter); z-index: 1;
+  box-shadow: 0 2px 6px #13284930;
+}
+#swap:hover { background: #ffcc26 }
+#swap:focus-visible { outline: 3px solid var(--ink); box-shadow: 0 0 0 7px white }
+.source { z-index: 1 }
+.answer { background-color: var(--blue); color: white; border-radius: 0 0 1.45rem 1.45rem; padding: 2.6rem var(--gutter) 1.5rem; overflow: hidden }
+.answer .caption, .answer .fullname { color: #eff5ff }
+.answer .picker, #copy { border: 1px solid #ffffff78; background: #1645a9 }
+.answer .picker:hover, #copy:hover { background: #0a398f }
+.answer :focus-visible, .answer .picker:focus-within { outline-color: var(--gold) }
+.answer .subrow { justify-content: space-between; margin-top: .6rem }
+#copy { border-radius: .55rem; font-size: .9rem; padding: .4rem .8rem }
+#copy:disabled { visibility: hidden }
+#copyNote { margin-top: .6rem }
+#manualCopy { width: 100%; background: white; color: var(--ink); padding: .4rem; border-radius: .4rem }
+.bridge { position: absolute; bottom: 0; right: 0; pointer-events: none; width: 69%; z-index: -1; opacity: .14 }
+.rate { padding: 1.2rem .2rem; font-size: .94rem; align-items: baseline }
+.rate strong { font-weight: 600; font-variant-numeric: tabular-nums }
+#stamp { color: var(--muted); font-size: .875rem }
+details { border-top: 1px solid var(--line); font-size: .92rem }
+summary { color: #1247ae; font-weight: 600; padding: .88rem .2rem; list-style: none }
+summary::-webkit-details-marker { display: none }
+details[open] summary svg { transform: rotate(180deg) }
+.detail { padding: 0 .2rem 1rem }
+.detail p { margin: .4rem 0 .8rem }
+.actions { justify-content: flex-start }
+.file, #reset { cursor: pointer; position: relative; border: 1px solid #94add4; color: #0d45ae; padding: .65rem 1rem; border-radius: .6rem; max-width: 100% }
+#fileNote { font-weight: 600 }
+.foot { color: var(--muted); font-size: .845rem; display: flex; align-items: center; gap: .5rem; padding: .4rem .2rem }
+@media (max-width: 36rem) {
+  header { padding: 1rem 0 }
+  main { margin-top: 1.25rem }
+  .heading { margin-bottom: 1rem }
+  .switch button { padding: .5rem .7rem }
+  .caption, .fullname, .rate { font-size: .88rem }
+  .picker { font-size: 1.05rem; padding: .65rem; min-width: 6rem; gap: .5rem }
+  .row { gap: .55rem }
+  .panel { padding-bottom: 1.5rem }
+  .rate { gap: .35rem; padding: 1rem .1rem }
+  .bridge { width: 90% }
+  .answer .fullname { max-width: 55% }
+  .source .fullname { padding-left: 3.2rem }
+  #amount.long, output.long { font-size: calc(var(--amount) * .59) }
+}
+@media (max-width: 24rem) {
+  header, main { width: calc(100% - 1.5rem) }
+  .brand { font-size: 1.1rem; gap: .4rem }
+  .brand svg { width: 1.95rem }
+  .format { gap: .3rem }
+  .row { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: end }
+  .subrow { margin-top: .25rem; min-height: 1.5rem }
+  .source { padding-bottom: .9rem }
+  .answer { padding-top: 2.2rem }
+  .heading { gap: .65rem }
+  .switch { width: 100%; flex-wrap: wrap }
+  .switch button { flex: 1 }
+}
+@media (forced-colors: active) {
+  .switch [aria-pressed=true], button, #amount { border: 2px solid ButtonText }
+  .switch [aria-pressed=true] { text-decoration: underline }
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <svg viewBox="0 0 64 64" width="38" height="38" aria-hidden="true">
+      <rect width="64" height="64" rx="15" fill="#164fc7"/>
+      <path d="M48 17a18 19 0 1 0 0 30" stroke="#fff" stroke-width="7" stroke-linecap="round" fill="none"/>
+      <path d="M12 27h27M12 37h24" stroke="#ffdb62" stroke-width="5" stroke-linecap="round"/>
+    </svg>
+    Eurozone
+  </div>
+  <label class="format">
+    <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+      <circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4.5" ry="10"/><path d="M2 12h20"/>
+    </svg>
+    <span id="formatValue" aria-hidden="true"></span>
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" aria-hidden="true"><path d="m5 9 7 7 7-7"/></svg>
+    <select id="format" aria-label="Result number format" title="Result number format"></select>
+  </label>
+</header>
+<main>
+  <div class="heading">
+    <h1>Converter</h1>
+    <div class="switch" role="group" aria-label="Conversion type">
+      <button id="currency" aria-pressed="true">Currency</button>
+      <button id="units" aria-pressed="false">Units</button>
+    </div>
+  </div>
+  <noscript>Enable JavaScript in a modern browser to run this converter locally.</noscript>
+  <select id="measurement" aria-label="Measurement" hidden></select>
+  <section class="card" aria-label="Conversion">
+    <div class="source panel">
+      <label class="caption" for="amount">Amount</label>
+      <div class="row">
+        <input id="amount" inputmode="decimal" value="100" placeholder="0" autocomplete="off" spellcheck="false" aria-describedby="issue">
+        <div class="picker">
+          <span id="fromCode" aria-hidden="true"></span>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" aria-hidden="true"><path d="m5 9 7 7 7-7"/></svg>
+          <select id="from" aria-label="From currency"></select>
+        </div>
+      </div>
+      <div class="subrow"><span id="fromName" class="fullname"></span></div>
+      <div id="issue" role="alert" hidden></div>
+      <div id="options" role="group" aria-label="Interpret amount" hidden>
+        <button id="whole" aria-pressed="false"></button>
+        <button id="decimal" aria-pressed="false"></button>
+      </div>
+      <button id="swap" aria-label="Swap currencies" title="Swap currencies">
+        <svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M7.5 20V4m-4.5 4.5L7.5 4 12 8.5M16.5 4v16M12 15.5l4.5 4.5 4.5-4.5"/>
+        </svg>
+      </button>
+    </div>
+    <div class="answer panel">
+      <span class="caption" id="answerLabel">Converted amount</span>
+      <div class="row">
+        <output id="result" for="amount from to" aria-atomic="true"></output>
+        <div class="picker">
+          <span id="toCode" aria-hidden="true"></span>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" aria-hidden="true"><path d="m5 9 7 7 7-7"/></svg>
+          <select id="to" aria-label="To currency"></select>
+        </div>
+      </div>
+      <div class="subrow">
+        <button id="copy" disabled>
+          <svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+            <rect x="7" y="7" width="11" height="11" rx="2"/><path d="M13 5V4Q13 2 11 2H4Q2 2 2 4V11Q2 13 4 13H5"/>
+          </svg>
+          <span id="copyText">Copy</span>
+        </button>
+        <span id="toName" class="fullname"></span>
+      </div>
+      <div id="copyNote" role="status" hidden></div>
+      <input id="manualCopy" aria-label="Copy result manually" readonly hidden>
+      <svg class="bridge" viewBox="0 0 480 166" fill="none" stroke="white" aria-hidden="true">
+        <defs>
+          <g id="arch">
+            <path d="M0 166v-46a73 73 0 0 1 146 0v46M6 166v-46a67 67 0 0 1 134 0v46M11 166v-46a62 62 0 0 1 124 0v46M16 166v-46a57 57 0 0 1 114 0v46"/>
+            <path d="M0 120h16m114 0h16M-6 129h22m114 0h22M0 138h16m114 0h16M0 147h16m114 0h16M0 156h16m114 0h16M73 47v16M45 52l6 15M21 68l12 12M6 92l15 6M101 52l-6 15M125 68l-12 12m27 12-15 6"/>
+          </g>
+          <linearGradient id="fade"><stop stop-color="white" stop-opacity="0"/><stop offset="1" stop-color="white"/></linearGradient>
+          <mask id="ink"><path fill="url(#fade)" d="M0 0h480v166H0z"/></mask>
+        </defs>
+        <g mask="url(#ink)">
+          <path d="M0 22h480M0 27h480M0 32h480M0 42h480M0 36h480"/>
+          <use href="#arch" x="8"/><use href="#arch" x="166"/><use href="#arch" x="324"/>
+        </g>
+      </svg>
+    </div>
+  </section>
+  <div class="rate"><strong id="rate"></strong><span id="stamp"></span></div>
+  <details id="details">
+    <summary>
+      Rate details &amp; updates
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m5 9 7 7 7-7"/></svg>
+    </summary>
+    <div class="detail">
+      <p id="method"></p>
+      <p id="fixedInfo" hidden><a href="https://www.ecb.europa.eu/euro/exchange/html/index.en.html" target="_blank" rel="noopener noreferrer">ECB fixed conversion rates</a> show historic equivalents. Banknote redemption rules vary by country.</p>
+      <p id="referenceInfo"></p>
+      <p>To update, <a href="https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml" target="_blank" rel="noopener noreferrer">download the ECB daily XML</a> and select the saved file. Only import files from the ECB. Your browser saves the rates locally when available.</p>
+      <div class="actions">
+        <label class="file">Import daily XML<input id="import" type="file" accept=".xml,application/xml,text/xml"></label>
+        <button id="reset" hidden>Restore bundled rates</button>
+      </div>
+      <p id="fileNote" role="status"></p>
+    </div>
+  </details>
+  <div class="foot">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+      <rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/>
+    </svg>
+    <span id="privacy">Amounts stay on this device. Reference rates exclude fees.</span>
+  </div>
+</main>
+<script id="core">
+"use strict";
+
+const snapshot = {
+  date: "2026-12-24",
+  rates: {
+    USD: "1.0695", JPY: "173.21", CZK: "24.493", DKK: "7.4748", GBP: "0.83718",
+    HUF: "365.58", PLN: "4.4243", RON: "5.3489", SEK: "11.2380", CHF: "0.9249",
+    ISK: "135.80", NOK: "10.6640", TRY: "55.1905", AUD: "1.6412", BRL: "6.0418",
+    CAD: "1.5362", CNY: "7.1433", HKD: "8.3825", IDR: "19709.66", ILS: "3.5323",
+    INR: "99.3505", KRW: "1427.52", MXN: "21.3220", MYR: "4.4481", NZD: "1.9855",
+    PHP: "68.560", SGD: "1.3894", THB: "36.267", ZAR: "18.9841"
+  }
+};
+
+const legacy = {
+  ATS: ["Austrian schilling", "13.7603"], BEF: ["Belgian franc", "40.3399"],
+  BGN: ["Bulgarian lev", "1.95583"], HRK: ["Croatian kuna", "7.53450"],
+  CYP: ["Cypriot pound", "0.585274"], EEK: ["Estonian kroon", "15.6466"],
+  FIM: ["Finnish markka", "5.94573"], FRF: ["French franc", "6.55957"],
+  DEM: ["German mark", "1.95583"], GRD: ["Greek drachma", "340.750"],
+  IEP: ["Irish pound", "0.787564"], ITL: ["Italian lira", "1936.27"],
+  LVL: ["Latvian lats", "0.702804"], LTL: ["Lithuanian litas", "3.45280"],
+  LUF: ["Luxembourg franc", "40.3399"], MTL: ["Maltese lira", "0.429300"],
+  NLG: ["Dutch guilder", "2.20371"], PTE: ["Portuguese escudo", "200.482"],
+  SKK: ["Slovak koruna", "30.1260"], SIT: ["Slovenian tolar", "239.640"],
+  ESP: ["Spanish peseta", "166.386"]
+};
+
+const measures = {
+  Temperature: {
+    "°F": ["Fahrenheit", "5", "9", "32"], "°C": ["Celsius", "1"], K: ["Kelvin", "1", "1", "273.15"]
+  },
+  Distance: {
+    mi: ["Miles", "1609.344"], km: ["Kilometres", "1000"], m: ["Metres", "1"], cm: ["Centimetres", "0.01"],
+    mm: ["Millimetres", "0.001"], yd: ["Yards", "0.9144"], ft: ["Feet", "0.3048"], in: ["Inches", "0.0254"]
+  },
+  Mass: {
+    lb: ["Pounds", "0.45359237"], kg: ["Kilograms", "1"], oz: ["Ounces", "0.028349523125"],
+    g: ["Grams", "0.001"], st: ["Stones", "6.35029318"], t: ["Metric tonnes", "1000"]
+  },
+  Volume: {
+    "US gal": ["US gallons", "3.785411784"], L: ["Litres", "1"], "UK gal": ["Imperial gallons", "4.54609"],
+    mL: ["Millilitres", "0.001"], "US pt": ["US pints", "0.473176473"], "UK pt": ["Imperial pints", "0.56826125"],
+    "US fl oz": ["US fluid ounces", "0.0295735295625"], "UK fl oz": ["Imperial fluid ounces", "0.0284130625"]
+  },
+  Area: {
+    "ft²": ["Square feet", "0.09290304"], "m²": ["Square metres", "1"], ac: ["Acres", "4046.8564224"],
+    ha: ["Hectares", "10000"], "mi²": ["Square miles", "2589988.110336"], "km²": ["Square kilometres", "1000000"]
+  },
+  Speed: {
+    mph: ["Miles per hour", "1.609344"], "km/h": ["Kilometres per hour", "1"],
+    "m/s": ["Metres per second", "3.6"], kn: ["Knots", "1.852"]
+  },
+  "Fuel economy": {
+    "US mpg": ["Miles per US gallon", "1.609344", "3.785411784"], "L/100 km": ["Litres per 100 km", "100"],
+    "UK mpg": ["Miles per imperial gallon", "1.609344", "4.54609"], "km/L": ["Kilometres per litre", "1"]
+  }
+};
+
+function decimal(text) {
+  const [whole, fraction = ""] = text.split(".");
+  return [BigInt(whole + fraction), 10n ** BigInt(fraction.length)];
+}
+
+function multiply([n, d], [a, b]) { return [n * a, d * b]; }
+function divide([n, d], [a, b]) { return [n * b, d * a]; }
+function add([n, d], [a, b]) { return [n * b + d * a, d * b]; }
+
+function currencyRates(data) {
+  const rates = { EUR: [1n, 1n] };
+  for (const [code, rate] of Object.entries(data.rates)) rates[code] = decimal(rate);
+  for (const [code, [, rate]] of Object.entries(legacy)) rates[code] = decimal(rate);
+  return rates;
+}
+
+function exchange(amount, rates, from, to) {
+  return divide(multiply(amount, rates[to]), rates[from]);
+}
+
+function convertUnit(amount, group, from, to) {
+  const factor = ([, n, d = "1"]) => divide(decimal(n), decimal(d));
+  const source = measures[group][from];
+  const target = measures[group][to];
+  if (group === "Fuel economy" && amount[0] <= 0n) throw Error("Fuel economy must be greater than zero.");
+  const base = from === "L/100 km" ? divide(factor(source), amount)
+    : multiply(add(amount, decimal("-" + (source[3] || "0"))), factor(source));
+  if (group === "Temperature" && add(base, decimal("273.15"))[0] < 0n) throw Error("This is below absolute zero.");
+  return to === "L/100 km" ? divide(factor(target), base)
+    : add(divide(base, factor(target)), decimal(target[3] || "0"));
+}
+
+function parseAmount(raw, currency) {
+  const invalid = currency ? "Enter a number in " + currency + ". Remove other currency symbols or change the source currency." : "Enter a number without a unit. Try 1,234.56 or 1 234,56.";
+  if (raw.length > 128) throw Error("Enter a shorter number.");
+  let text = raw.trim().replace(/[\u061c\u200e\u200f]/g, "").replace(/−/g, "-")
+    .replace(/[’ʼ]/g, "'").replace(/[\u00a0\u2009\u202f]/g, " ")
+    .replace(/[٠-٩۰-۹]/g, c => String(c.charCodeAt(0) & 15)).replace(/٫/g, ".").replace(/٬/g, ",");
+  if (text === "") return {};
+  const accounting = /^\(.*\)$/.test(text);
+  if (accounting) text = text.slice(1, -1).trim();
+  let sign = "";
+  if (currency) {
+    const symbol = { USD: "US\\$|\\$", EUR: "€", GBP: "£", JPY: "[¥￥]", CNY: "[¥￥]", INR: "₹", KRW: "₩" }[currency];
+    const token = symbol ? currency + "|" + symbol : currency;
+    const prefix = text.match(new RegExp("^([+-]?)\\s*(?:" + token + ")\\s*", "i"));
+    if (prefix) {
+      sign = prefix[1];
+      text = text.slice(prefix[0].length);
+    } else {
+      text = text.replace(new RegExp("\\s*(?:" + token + ")$", "i"), "");
+    }
+  }
+  if (!sign && /^[+-]/.test(text)) {
+    sign = text[0];
+    text = text.slice(1).trimStart();
+  }
+  if ((accounting && sign) || !/^[0-9., ']+$/.test(text)) throw Error(invalid);
+  const negative = sign === "-" || accounting ? "-" : "";
+  const last = Math.max(text.lastIndexOf("."), text.lastIndexOf(","));
+  let whole = text, fraction = "";
+  if (last >= 0 && text.indexOf(text[last]) === last) {
+    whole = text.slice(0, last) || "0";
+    fraction = text.slice(last + 1);
+    if (!/^\d*$/.test(fraction) || text.length === 1) throw Error(invalid);
+    if (/^[1-9]\d{0,2}$/.test(whole) && fraction.length === 3) {
+      return { choices: [negative + whole + fraction, negative + whole + "." + fraction], numberText: negative + text };
+    }
+  }
+  if (!/^\d+$/.test(whole)) {
+    if (!/^[1-9]\d{0,2}([., '])\d{3}(?:\1\d{3})*$/.test(whole) &&
+        !/^[1-9]\d?(,\d{2})+,\d{3}$/.test(whole)) throw Error(invalid);
+    whole = whole.replace(/\D/g, "");
+  }
+  if (whole.length > 24 || fraction.length > 12) throw Error("Use up to 24 whole digits and 12 decimal places.");
+  return { value: decimal(negative + whole + "." + fraction), numberText: negative + text };
+}
+
+const formatters = new Map();
+
+function formatted(value, locale, precision, trim = false, grouped = true) {
+  const [n, d] = value;
+  const magnitude = n < 0n ? -n : n;
+  let scale = 10n ** BigInt(precision);
+  if (trim && magnitude) {
+    while (magnitude * scale < d && precision < 24) { scale *= 10n; precision++; }
+  }
+  const rounded = (2n * magnitude * scale + d) / (2n * d);
+  let formatter = formatters.get(locale);
+  if (!formatter) {
+    const numbers = new Intl.NumberFormat(locale, { numberingSystem: "latn", maximumFractionDigits: 0 });
+    const separator = new Intl.NumberFormat(locale, {numberingSystem: "latn"}).formatToParts(0.1).find(p => p.type === "decimal").value;
+    formatter = { numbers, separator };
+    formatters.set(locale, formatter);
+  }
+  const integer = grouped ? formatter.numbers.format(rounded / scale) : String(rounded / scale);
+  let fraction = precision ? String(rounded % scale).padStart(precision, "0") : "";
+  if (trim) fraction = fraction.replace(/0+$/, "");
+  return (n < 0n && rounded ? "−" : "") + integer + (fraction ? formatter.separator + fraction : "");
+}
+
+function readRates(xml) {
+  const invalid = "Choose a single ECB daily reference rates XML file. The previous rates are still in use.";
+  if (!xml || xml.length > 65536 || /<!DOCTYPE|<!ENTITY/i.test(xml)) throw Error(invalid);
+  const doc = new DOMParser().parseFromString(xml, "application/xml");
+  const ns = "http://www.ecb.int/vocabulary/2002-08-01/eurofxref";
+  const root = doc.documentElement;
+  const container = root.lastElementChild;
+  const day = container && container.firstElementChild;
+  if (doc.querySelector("parsererror") || root.localName !== "Envelope" ||
+      root.namespaceURI !== "http://www.gesmes.org/xml/2002-08-01" ||
+      root.getElementsByTagNameNS(ns, "Cube").length !== (day?.childElementCount || 0) + 2 ||
+      container?.namespaceURI !== ns || container.localName !== "Cube" || container.childElementCount !== 1 ||
+      day?.namespaceURI !== ns || day.localName !== "Cube") throw Error(invalid);
+  const date = day.getAttribute("time");
+  const now = new Date().toISOString().slice(0, 10);
+  if (!/^\d{4}-\d\d-\d\d$/.test(date) || !Number.isFinite(Date.parse(date)) ||
+      new Date(date).toISOString().slice(0, 10) !== date || date > now || date < "1999-01-04") throw Error(invalid);
+  const rates = {};
+  const seen = new Set();
+  for (const item of day.children) {
+    const code = item.getAttribute("currency");
+    const rate = item.getAttribute("rate");
+    if (item.localName !== "Cube" || item.namespaceURI !== ns || item.childElementCount ||
+        !/^[A-Z]{3}$/.test(code) || seen.has(code) || code === "EUR" ||
+        !/^\d{1,8}(\.\d{1,10})?$/.test(rate) || decimal(rate)[0] <= 0n) throw Error(invalid);
+    seen.add(code);
+    if (code in snapshot.rates) rates[code] = rate;
+  }
+  if (Object.keys(rates).length !== Object.keys(snapshot.rates).length) throw Error(invalid);
+  return {date, rates};
+}
+</script>
+<script>
+const locales = {
+  "de-AT": "Austria",
+  "nl-BE": "Belgium (Dutch)",
+  "fr-BE": "Belgium (French)",
+  "de-BE": "Belgium (German)",
+  "bg-BG": "Bulgaria",
+  "hr-HR": "Croatia",
+  "el-CY": "Cyprus (Greek)",
+  "tr-CY": "Cyprus (Turkish)",
+  "et-EE": "Estonia",
+  "fi-FI": "Finland (Finnish)",
+  "sv-FI": "Finland (Swedish)",
+  "fr-FR": "France",
+  "de-DE": "Germany",
+  "el-GR": "Greece",
+  "en-IE": "Ireland (English)",
+  "ga-IE": "Ireland (Irish)",
+  "it-IT": "Italy",
+  "lv-LV": "Latvia",
+  "lt-LT": "Lithuania",
+  "fr-LU": "Luxembourg (French)",
+  "de-LU": "Luxembourg (German)",
+  "mt-MT": "Malta (Maltese)",
+  "en-MT": "Malta (English)",
+  "nl-NL": "Netherlands",
+  "pt-PT": "Portugal",
+  "sk-SK": "Slovakia",
+  "sl-SI": "Slovenia",
+  "es-ES": "Spain (Spanish)",
+  "ca-ES": "Spain (Catalan)",
+  "gl-ES": "Spain (Galician)",
+  "eu-ES": "Spain (Basque)"
+};
+const get = id => document.getElementById(id);
+const amount = get("amount"), result = get("result"), from = get("from"), to = get("to");
+const format = get("format"), measurement = get("measurement"), swap = get("swap");
+const copy = get("copy"), note = get("fileNote"), issue = get("issue"), options = get("options");
+const dataKey = "eurozone.daily.v1";
+const names = new Intl.DisplayNames(["en"], { type: "currency" });
+const dateFormat = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+const pairs = { Currency: ["USD", "EUR"] };
+const digits = code => ["JPY", "KRW", "ISK", "ITL", "LUF", "ESP"].includes(code) ? 0 : 2;
+const label = code => legacy[code]?.[0] || names.of(code);
+const dateText = data => dateFormat.format(new Date(data.date));
+const dateAge = data => Math.floor((Date.now() - Date.parse(data.date)) / 86400000);
+let group = "Currency", data = snapshot, rates = currencyRates(data), numberToCopy = "", pending = 0;
+let moneyText = amount.value, unitText = "68", interpretation = -1;
+
+function addOptions(select, list, title) {
+  const parent = title ? document.createElement("optgroup") : select;
+  if (title) parent.label = title;
+  for (const [value, name] of list) parent.append(new Option(name, value));
+  if (title) select.append(parent);
+}
+
+function loadPair() {
+  const currency = group === "Currency";
+  from.replaceChildren();
+  if (currency) {
+    const choices = codes => codes.map(c => [c, c + " · " + label(c)]);
+    addOptions(from, choices(["EUR", ...Object.keys(data.rates).sort()]), "Reference currencies");
+    addOptions(from, choices(Object.keys(legacy).sort()), "Former national currencies");
+  } else {
+    addOptions(from, Object.entries(measures[group]).map(([code, [name]]) => [code, code + " · " + name]));
+  }
+  to.replaceChildren(...from.cloneNode(true).children);
+  const pair = pairs[group] || Object.keys(measures[group]);
+  from.value = pair[0];
+  to.value = pair[1];
+  get("currency").setAttribute("aria-pressed", currency);
+  get("units").setAttribute("aria-pressed", !currency);
+  measurement.hidden = currency;
+  get("details").hidden = !currency;
+  const type = currency ? "currency" : "unit";
+  from.setAttribute("aria-label", "From " + type);
+  to.setAttribute("aria-label", "To " + type);
+  swap.title = currency ? "Swap currencies" : "Swap units";
+  swap.setAttribute("aria-label", swap.title);
+  get("privacy").textContent = currency ? "Amounts stay on this device. Reference rates exclude fees."
+    : "Values stay on this device. Results show up to six decimal places, with extra digits for small values.";
+  updatePair();
+}
+
+function updatePair() {
+  const a = from.value, b = to.value, locale = format.value || navigator.language;
+  if (group === "Currency" && pairs[group][0] !== a) {
+    try {
+      const current = parseAmount(amount.value, pairs[group][0]);
+      if (current.numberText) amount.value = current.numberText;
+    } catch {}
+  }
+  pairs[group] = [a, b];
+  get("formatValue").textContent = formatted(decimal("12345.67"), locale, 2);
+  const currency = group === "Currency";
+  const name = key => currency ? label(key) : measures[group][key][0];
+  get("fromCode").textContent = a;
+  get("fromName").textContent = name(a);
+  get("toCode").textContent = b;
+  get("toName").textContent = name(b);
+  result.setAttribute("aria-label", "Converted amount in " + name(b));
+  const rate = get("rate"), stamp = get("stamp");
+  if (currency) {
+    const market = a in data.rates || b in data.rates;
+    const fixed = a in legacy || b in legacy;
+    const quotes = [a, b].filter(c => c !== "EUR");
+    const quote = c => {
+      const text = legacy[c]?.[1] || data.rates[c];
+      return "1 EUR = " + formatted(rates[c], locale, text.split(".")[1]?.length || 0) + " " + c;
+    };
+    let rateText = "1 " + a + " ≈ " + formatted(exchange([1n, 1n], rates, a, b), locale, 6, true) + " " + b;
+    if (a === "EUR") rateText = quote(b);
+    rate.textContent = rateText;
+    const source = data === snapshot ? "ECB" : "Imported";
+    const age = dateAge(data);
+    const date = source + " · " + dateText(data) + (age > 4 ? " · " + age + " days old" : "");
+    stamp.textContent = market ? (fixed ? "Fixed + " : "") + date : "Fixed euro adoption rate";
+    get("fixedInfo").hidden = !fixed;
+    get("method").textContent = quotes.map(quote).join(" · ") +
+      ". Converted through EUR and rounded once to " + digits(b) + " decimal places, with halves away from zero.";
+    get("referenceInfo").textContent = (data === snapshot ? "Bundled ECB reference rates" : "Imported daily rates") +
+      " from " + dateText(data) + ". These are indicative rates. Your bank may use a different rate.";
+    get("reset").hidden = data === snapshot;
+  } else {
+    if (group === "Fuel economy" && [a, b].includes("L/100 km")) {
+      rate.textContent = "Higher mpg or km/L means fewer litres per 100 km.";
+    } else {
+      const base = group === "Temperature" ? "0" : "1";
+      rate.textContent = base + " " + a + " ≈ " + formatted(convertUnit(decimal(base), group, a, b), locale, 6, true) + " " + b;
+    }
+    stamp.textContent = group;
+  }
+  convert();
+}
+
+function size(element, text) {
+  element.classList.toggle("long", text.length > 9);
+  element.classList.toggle("verylong", text.length > 15);
+}
+
+get("whole").onclick = () => { interpretation = 0; convert(); };
+get("decimal").onclick = () => { interpretation = 1; convert(); };
+
+function convert() {
+  const currency = group === "Currency";
+  const a = from.value, b = to.value, locale = format.value || navigator.language;
+  pending++;
+  numberToCopy = "";
+  issue.textContent = "";
+  let ambiguous = false;
+  get("copyText").textContent = "Copy";
+  get("copyNote").hidden = true;
+  get("manualCopy").hidden = true;
+  let output = "—";
+  try {
+    let {value, choices} = parseAmount(amount.value, currency && a);
+    if (choices) {
+      ambiguous = true;
+      issue.textContent = interpretation === -1 ? "Which amount did you mean?" : "Change how this amount is read";
+      for (const [index, choice] of choices.entries()) {
+        const button = get(index ? "decimal" : "whole");
+        button.textContent = (index ? "Decimal · " : "Whole · ") + formatted(decimal(choice), locale, index ? 3 : 0);
+        button.setAttribute("aria-pressed", index === interpretation);
+      }
+      if (interpretation !== -1) value = decimal(choices[interpretation]);
+    }
+    if (value) {
+      const converted = currency ? exchange(value, rates, a, b) : convertUnit(value, group, a, b);
+      output = formatted(converted, locale, currency ? digits(b) : 6, !currency);
+      numberToCopy = formatted(converted, locale, currency ? digits(b) : 6, !currency, false).replace("−", "-");
+    }
+  } catch (error) {
+    issue.textContent = error.message;
+  }
+  options.hidden = !ambiguous;
+  issue.hidden = !issue.textContent;
+  issue.classList.toggle("resolved", !!numberToCopy);
+  amount.setAttribute("aria-invalid", !issue.hidden && !numberToCopy);
+  size(amount, amount.value);
+  size(result, output);
+  result.textContent = output;
+  copy.disabled = !numberToCopy;
+}
+
+function setGroup(next) {
+  if (next === group) return;
+  if (group === "Currency") moneyText = amount.value;
+  else unitText = amount.value;
+  group = next;
+  interpretation = -1;
+  amount.value = group === "Currency" ? moneyText : unitText;
+  loadPair();
+}
+
+function applyRates(next, message) {
+  data = next;
+  rates = currencyRates(data);
+  note.textContent = message;
+  if (group === "Currency") loadPair();
+}
+
+get("import").onchange = async event => {
+  const field = event.target, file = field.files[0];
+  if (!file) return;
+  field.disabled = true;
+  get("reset").disabled = true;
+  try {
+    if (file.size > 65536) throw Error("File too large. Choose the daily XML, up to 64 KB.");
+    const xml = await file.text();
+    const next = readRates(xml);
+    if (next.date < data.date) throw Error("That file predates the rates in use. Choose a newer ECB daily XML file.");
+    let message = "Loaded " + dateText(next) + " for this tab.";
+    try {
+      localStorage.setItem(dataKey, xml);
+      message = "Loaded " + dateText(next) + ". Rates saved in this browser.";
+    } catch {}
+    applyRates(next, message);
+  } catch (error) {
+    note.textContent = error.message;
+  } finally {
+    field.value = "";
+    field.disabled = false;
+    get("reset").disabled = false;
+  }
+};
+
+get("reset").onclick = () => {
+  let message = "Bundled rates restored.";
+  try { localStorage.removeItem(dataKey); }
+  catch { message = "Bundled rates restored for this tab."; }
+  applyRates(snapshot, message);
+  get("import").focus();
+};
+
+copy.onclick = async () => {
+  const ticket = ++pending;
+  const value = numberToCopy;
+  try {
+    await navigator.clipboard.writeText(value);
+    if (pending !== ticket) return;
+    get("copyText").textContent = "Copied";
+    get("copyNote").hidden = true;
+    get("manualCopy").hidden = true;
+    setTimeout(() => { if (pending === ticket) get("copyText").textContent = "Copy"; }, 1800);
+  } catch {
+    if (pending !== ticket) return;
+    get("copyNote").textContent = "Clipboard access is unavailable. Copy the selected number below.";
+    get("copyNote").hidden = false;
+    const fallback = get("manualCopy");
+    fallback.value = value;
+    fallback.hidden = false;
+    fallback.select();
+  }
+};
+
+get("currency").onclick = () => setGroup("Currency");
+get("units").onclick = () => setGroup(measurement.value);
+measurement.onchange = () => setGroup(measurement.value);
+from.onchange = () => {
+  if (from.value === to.value) to.value = pairs[group][0];
+  updatePair();
+};
+to.onchange = () => {
+  if (from.value === to.value) from.value = pairs[group][1];
+  updatePair();
+};
+swap.onclick = () => {
+  [from.value, to.value] = [to.value, from.value];
+  updatePair();
+};
+format.onchange = () => {
+  try { localStorage.setItem("eurozone.format", format.value); } catch {}
+  updatePair();
+};
+amount.oninput = () => { interpretation = -1; convert(); };
+addOptions(measurement, Object.keys(measures).map(group => [group, group]));
+const device = new Intl.NumberFormat(navigator.language, {numberingSystem: "latn"}).format(1234.56);
+addOptions(format, [["", "Device · " + device], ["en-US", "United States"], ["en-GB", "United Kingdom"]]);
+addOptions(format, Object.entries(locales), "Euro area");
+try {
+  const preference = localStorage.getItem("eurozone.format");
+  if (preference && Array.from(format.options).some(entry => entry.value === preference)) format.value = preference;
+  const xml = localStorage.getItem(dataKey);
+  if (xml) {
+    const stored = readRates(xml);
+    if (stored.date >= snapshot.date) {
+      data = stored;
+      rates = currencyRates(data);
+      note.textContent = "Using the file saved in this browser.";
+    }
+  }
+} catch {}
+loadPair();
+</script>
+</body>
+</html>

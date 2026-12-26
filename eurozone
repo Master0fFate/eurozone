@@ -3,7 +3,7 @@
 set -u
 IFS=$'\n\t'
 
-VERSION="3.1.0"
+VERSION="3.2.0"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 PROFILE_CATALOG="$SCRIPT_DIR/eurozone-profiles.tsv"
 
@@ -18,23 +18,19 @@ if [ "${1:-}" = "--config-dir" ]; then
 fi
 
 XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
-XDG_CACHE_HOME="${XDG_CACHE_HOME:-$HOME/.cache}"
 XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
 CONF_DIR="${CONFIG_DIR_OVERRIDE:-$XDG_CONFIG_HOME/eurozone}"
-CACHE_DIR="$XDG_CACHE_HOME/eurozone"
 MODE_FILE="$CONF_DIR/mode"
 PROFILE_ACTIVE_FILE="$CONF_DIR/profile.active"
 PROFILE_BACKUP_DIR="$CONF_DIR/profile-backup"
 PROFILE_ENV_FILE="$XDG_CONFIG_HOME/environment.d/90-eurozone-profile.conf"
-KEY_FILE="$CONF_DIR/keycode"
-PREV_FILE="$CACHE_DIR/prev.xmodmap"
 INSTALL_DIR="$XDG_DATA_HOME/eurozone"
 INSTALLED_SCRIPT="$INSTALL_DIR/eurozone"
 AUTOSTART_FILE="$XDG_CONFIG_HOME/autostart/eurozone.desktop"
 MAC_LAUNCH_AGENT="$HOME/Library/LaunchAgents/com.eurozone.startup.plist"
 KARABINER_RULES_DIR="$HOME/.config/karabiner/assets/complex_modifications"
 
-EZ_BLUE="" EZ_DIM="" EZ_BOLD="" EZ_RED="" EZ_RST=""
+EZ_BLUE="" EZ_RED="" EZ_RST=""
 
 ez_color_ok() {
   [ -t 1 ] || return 1
@@ -45,29 +41,9 @@ ez_color_ok() {
 
 if ez_color_ok; then
   EZ_BLUE=$'\033[94m'
-  EZ_DIM=$'\033[2m'
-  EZ_BOLD=$'\033[1m'
   EZ_RED=$'\033[31m'
   EZ_RST=$'\033[0m'
 fi
-
-banner() {
-  printf '%s\n' "${EZ_BLUE}\
-                    *
-               *         *
-           *                 *
-         *                     *
-           *                 *
-               *         *
-                    *
-
-  ____  _   _  ____    ___   _____  ___   _   _  ____
- |  __|| | | ||  _ \\  / _ \\ |__  / / _ \\ | \\ | ||  __|
- | |_  | | | || |_) || | | |  / / | | | ||  \\| || |_
- |  _| | |_| ||  _ < | |_| | / /_ | |_| || |\\  ||  _|
- |____| \\___/ |_| \\_\\ \\___/ /____| \\___/ |_| \\_||____|\
-${EZ_RST}"
-}
 
 ok()  { printf '%s\n' "  ${EZ_BLUE}*${EZ_RST} $*"; }
 err() { printf '%s\n' "  ${EZ_RED}*${EZ_RST} $*" >&2; }
@@ -82,119 +58,9 @@ os_family() {
 }
 EZ_OS="$(os_family)"
 
-script_path() {
-  cd "$(dirname "$0")" && printf '%s/%s\n' "$(pwd -P)" "$(basename "$0")"
-}
-
-desktop_escape() {
-  local value="$1"
-  value=${value//\\/\\\\}
-  value=${value//\"/\\\"}
-  value=${value//\$/\\\$}
-  value=${value//\`/\\\`}
-  value=${value//%/%%}
-  printf '%s' "$value"
-}
-
-plist_escape() {
-  local value="$1"
-  value=${value//&/\&amp;}
-  value=${value//</\&lt;}
-  value=${value//>/\&gt;}
-  printf '%s' "$value"
-}
-
-install_linux_startup() {
-  mkdir -p "$INSTALL_DIR" "$(dirname "$AUTOSTART_FILE")" || return 1
-  if [ ! "$(script_path)" -ef "$INSTALLED_SCRIPT" ]; then cp "$(script_path)" "$INSTALLED_SCRIPT" || return 1; fi
-  if [ ! "$PROFILE_CATALOG" -ef "$INSTALL_DIR/eurozone-profiles.tsv" ]; then
-    cp "$PROFILE_CATALOG" "$INSTALL_DIR/eurozone-profiles.tsv" || return 1
-  fi
-  chmod 700 "$INSTALLED_SCRIPT" || return 1
-  local script_arg config_arg
-  script_arg="$(desktop_escape "$INSTALLED_SCRIPT")"
-  config_arg="$(desktop_escape "$CONF_DIR")"
-  cat > "$AUTOSTART_FILE" <<EOF
-[Desktop Entry]
-Type=Application
-Name=eurozone
-Comment=Restore eurozone keyboard mode
-Exec=/bin/bash "$script_arg" --config-dir "$config_arg" --startup
-Terminal=false
-X-GNOME-Autostart-enabled=true
-EOF
-}
-
-install_macos_startup() {
-  mkdir -p "$INSTALL_DIR" "$(dirname "$MAC_LAUNCH_AGENT")" || return 1
-  if [ ! "$(script_path)" -ef "$INSTALLED_SCRIPT" ]; then cp "$(script_path)" "$INSTALLED_SCRIPT" || return 1; fi
-  if [ ! "$PROFILE_CATALOG" -ef "$INSTALL_DIR/eurozone-profiles.tsv" ]; then
-    cp "$PROFILE_CATALOG" "$INSTALL_DIR/eurozone-profiles.tsv" || return 1
-  fi
-  chmod 700 "$INSTALLED_SCRIPT" || return 1
-  local script_arg config_arg
-  script_arg="$(plist_escape "$INSTALLED_SCRIPT")"
-  config_arg="$(plist_escape "$CONF_DIR")"
-  cat > "$MAC_LAUNCH_AGENT" <<EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key>
-  <string>com.eurozone.startup</string>
-  <key>ProgramArguments</key>
-  <array>
-    <string>/bin/bash</string>
-    <string>$script_arg</string>
-    <string>--config-dir</string>
-    <string>$config_arg</string>
-    <string>--startup</string>
-  </array>
-  <key>RunAtLoad</key>
-  <true/>
-  <key>ProcessType</key>
-  <string>Interactive</string>
-</dict>
-</plist>
-EOF
-}
-
-install_startup() {
-  case "$EZ_OS" in
-    linux) install_linux_startup ;;
-    macos) install_macos_startup ;;
-  esac
-}
-
-read_mode() {
-  local mode="dollar"
-  if [ -f "$MODE_FILE" ]; then
-    IFS= read -r mode < "$MODE_FILE" || true
-  fi
-  case "$mode" in
-    euro|dollar) printf '%s\n' "$mode" ;;
-    *) printf '%s\n' dollar ;;
-  esac
-}
-
-write_mode() {
-  local temporary
-  mkdir -p "$CONF_DIR" "$CACHE_DIR" || return 1
-  temporary="$(mktemp "$CONF_DIR/.mode.XXXXXX")" || {
-    err "could not create temporary mode file in $CONF_DIR"
-    return 1
-  }
-  if ! printf '%s\n' "$1" > "$temporary"; then
-    rm -f "$temporary"
-    err "could not write mode file"
-    return 1
-  fi
-  if ! mv -f "$temporary" "$MODE_FILE"; then
-    rm -f "$temporary"
-    err "could not save mode in $MODE_FILE"
-    return 1
-  fi
-}
+. "$SCRIPT_DIR/unix/desktop.sh" || exit 1
+. "$SCRIPT_DIR/unix/keyboard.sh" || exit 1
+. "$SCRIPT_DIR/unix/plasma.sh" || exit 1
 
 profile_row() {
   local query="$1"
@@ -214,7 +80,7 @@ MAC_REGION_KEYS=(AppleLocale AppleMetricUnits AppleMeasurementUnits AppleTempera
 MAC_FORMAT_OVERRIDE_KEYS=(AppleICUDateFormatStrings AppleICUTimeFormatStrings
   AppleICUNumberFormatStrings AppleICUNumberSymbols)
 PROFILE_ID="" PROFILE_NAME="" PROFILE_CULTURE="" POSIX_LOCALE=""
-GNOME_REGION=0 GNOME_CLOCK=0 SYSTEMD_ENV=0
+GNOME_REGION=0 GNOME_CLOCK=0 SYSTEMD_ENV=0 PLASMA_FORMATS=0
 LOCALE_CATEGORIES=(LC_NUMERIC LC_MONETARY LC_TIME LC_MEASUREMENT LC_PAPER)
 
 load_profile() {
@@ -235,9 +101,13 @@ gsettings_writable() {
 }
 
 linux_region_backends() {
-  GNOME_REGION=0 GNOME_CLOCK=0 SYSTEMD_ENV=0
-  if gsettings_writable org.gnome.system.locale region; then GNOME_REGION=1; fi
-  if gsettings_writable org.gnome.desktop.interface clock-format; then GNOME_CLOCK=1; fi
+  GNOME_REGION=0 GNOME_CLOCK=0 SYSTEMD_ENV=0 PLASMA_FORMATS=0
+  case ":${XDG_CURRENT_DESKTOP:-}:" in
+    *:KDE:*|*:plasma:*) PLASMA_FORMATS=1 ;;
+    *:GNOME:*|*:GNOME-Classic:*|::)
+      if gsettings_writable org.gnome.system.locale region; then GNOME_REGION=1; fi
+      if gsettings_writable org.gnome.desktop.interface clock-format; then GNOME_CLOCK=1; fi ;;
+  esac
   if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
     SYSTEMD_ENV=1
   fi
@@ -284,9 +154,12 @@ region_preflight() {
         err "locale $POSIX_LOCALE is not installed; no settings changed"; linux_locale_hint; return 1;
       }
       linux_region_backends
-      [ "$GNOME_REGION" -eq 1 ] || [ "$SYSTEMD_ENV" -eq 1 ] || {
-        err "need a writable GNOME region with a session bus or a systemd user session"; return 1;
-      }
+      if [ "$PLASMA_FORMATS" -eq 1 ]; then
+        plasma_tools || return 1
+      elif [ "$GNOME_REGION" -ne 1 ] && [ "$SYSTEMD_ENV" -ne 1 ]; then
+        err "Use GNOME with a session bus, KDE Plasma or a systemd user session."
+        return 1
+      fi
       currency="$(linux_locale_value int_curr_symbol)" || return 1
       currency="$(printf '%s' "$currency" | tr -d '[:space:]\"')"
       [ "$currency" = EUR ] || {
@@ -307,6 +180,76 @@ region_preflight() {
   esac
 }
 
+region_samples() {
+  local data
+  if [ "$EZ_OS" = macos ]; then
+    osascript -l JavaScript - "$PROFILE_CULTURE" <<'JXA'
+function run(argv) {
+    var locale = argv[0];
+    var date = new Intl.DateTimeFormat(locale, {year:"numeric",month:"2-digit",day:"2-digit",timeZone:"UTC",calendar:"gregory"});
+    var number = new Intl.NumberFormat(locale);
+    var money = new Intl.NumberFormat(locale, {style:"currency",currency:"EUR"});
+    return "Date and time   " + date.format(new Date(1798739130000)) + "  17:45\nNumber   " +
+        number.format(1234567.89) + "\nCurrency   " + money.format(1234567.89);
+}
+JXA
+  elif [ "$EZ_OS" = linux ]; then
+    data="$(LC_ALL="$POSIX_LOCALE" locale -k decimal_point thousands_sep currency_symbol p_cs_precedes p_sep_by_space mon_thousands_sep mon_decimal_point 2>/dev/null)" || return 1
+    printf 'Date and time   %s\n' "$(LC_ALL="$POSIX_LOCALE" date -u -d '@1798739130' '+%x  %X' 2>/dev/null || echo unavailable)"
+    printf '%s\n' "$data" | awk -F= '
+      { gsub(/"/,"",$2); field[$1]=$2 }
+      END {
+        if (!field["decimal_point"] || !field["currency_symbol"]) exit
+        g=field["thousands_sep"]
+        print "Number   1" g "234" g "567" field["decimal_point"] "89"
+        g=field["mon_thousands_sep"]
+        amount="1" g "234" g "567" field["mon_decimal_point"] "89"
+        gap=(field["p_sep_by_space"] == 1 ? " " : "")
+        symbol=field["currency_symbol"]
+        print "Currency   " (field["p_cs_precedes"] == 1 ? symbol gap amount : amount gap symbol)
+      }'
+  fi
+}
+
+verify_region_profile() {
+  local id expected category failure=0
+  [ -f "$PROFILE_ACTIVE_FILE" ] && [ -f "$PROFILE_BACKUP_DIR/ready" ] ||
+    { err "No active regional profile with an undo backup."; return 1; }
+  IFS='|' read -r id _ < "$PROFILE_ACTIVE_FILE" || return 1
+  load_profile "$id" || return 1
+  case "$EZ_OS" in
+    macos)
+      mac_verify_applied || { err "macOS preferences differ from $PROFILE_ID."; return 1; } ;;
+    linux)
+      linux_locale_available "$POSIX_LOCALE" || { err "The $POSIX_LOCALE locale is missing."; return 1; }
+      [ "$(linux_locale_value int_curr_symbol | tr -d '[:space:]"')" = EUR ] ||
+        { err "The installed locale does not supply EUR."; failure=1; }
+      if [ -d "$PROFILE_BACKUP_DIR/plasma" ]; then plasma_verify || failure=1; fi
+      if [ "$(cat "$PROFILE_BACKUP_DIR/gnome-region-status")" = 1 ]; then
+        [ "$(gsettings get org.gnome.system.locale region 2>/dev/null)" = "'$POSIX_LOCALE'" ] ||
+          { err "GNOME region is unavailable or has changed."; failure=1; }
+      fi
+      if [ "$(cat "$PROFILE_BACKUP_DIR/gnome-clock-status")" = 1 ]; then
+        [ "$(gsettings get org.gnome.desktop.interface clock-format 2>/dev/null)" = "'24h'" ] ||
+          { err "GNOME 24-hour clock is unavailable or has changed."; failure=1; }
+      fi
+      for category in LC_ADDRESS LC_NAME LC_TELEPHONE LC_COLLATE; do
+        if linux_locale_value "$category" >/dev/null; then LOCALE_CATEGORIES+=("$category"); fi
+      done
+      for category in "${LOCALE_CATEGORIES[@]}"; do
+        expected="$category=$POSIX_LOCALE"
+        grep -Fxq "$expected" "$PROFILE_ENV_FILE" 2>/dev/null ||
+          { err "Missing $expected in environment.d."; failure=1; }
+      done
+      if [ -n "${LC_ALL:-}" ] || grep -q '^[[:space:]]*LC_ALL[[:space:]]*=' "$PROFILE_ENV_FILE" 2>/dev/null; then
+        err "LC_ALL may override these settings in your session."
+      fi ;;
+    *) return 1 ;;
+  esac
+  [ "$failure" = 0 ] || return 1
+  ok "The saved regional settings match $PROFILE_NAME ($PROFILE_CULTURE)."
+}
+
 preview_region_profile() {
   load_profile "$1" || return 1
   printf '\n  European setup: %s — %s (%s)\n' "$PROFILE_ID" "$PROFILE_NAME" "$PROFILE_CULTURE"
@@ -315,6 +258,7 @@ preview_region_profile() {
   printf '  Preserve display language, keyboard layout, time zone and keyboard startup.\n'
   case "$EZ_OS" in
     macos)
+      region_samples
       printf '  macOS global preferences (typed):\n'
       printf '    AppleLocale = %s@calendar=gregorian;currency=EUR (string; ICU-aware apps)\n' "${PROFILE_CULTURE//-/_}"
       printf '    Custom ICU date/time/number overrides are backed up and cleared for country defaults.\n'
@@ -333,12 +277,17 @@ preview_region_profile() {
       printf '    Also LC_ADDRESS, LC_NAME, LC_TELEPHONE, LC_COLLATE when libc supports them.\n'
       printf '    LANG and LC_MESSAGES are not set or changed.\n'
       if linux_locale_available "$POSIX_LOCALE"; then
+        region_samples
         printf '  Locale installed. Currency from locale: %s\n' "$(linux_locale_value int_curr_symbol || printf unknown)"
         printf '  Locale time format: %s; first_weekday: %s; week: %s\n' \
           "$(linux_locale_value t_fmt || printf unknown)" \
           "$(linux_locale_value first_weekday || printf unknown)" "$(linux_locale_value week || printf unknown)"
       else
         printf '  BLOCKED: locale %s must be installed before any settings can be written.\n' "$POSIX_LOCALE"
+      fi
+      if [ "$PLASMA_FORMATS" -eq 1 ]; then
+        printf '  KDE Plasma country formats in %s\n' "$PLASMA_FILE"
+        plasma_tools || printf '  BLOCKED: install the Plasma configuration tools.\n'
       fi
       if [ "$GNOME_REGION" -eq 1 ]; then
         printf '  GNOME persistent region = %s\n' "$POSIX_LOCALE"
@@ -402,6 +351,7 @@ save_region_snapshot() {
       else
         printf 'missing\n' > "$dest/environment-status" || return 1
       fi
+      if [ "$PLASMA_FORMATS" -eq 1 ]; then plasma_snapshot "$dest" || return 1; fi
       printf '%s\n' "$GNOME_REGION" > "$dest/gnome-region-status" || return 1
       printf '%s\n' "$GNOME_CLOCK" > "$dest/gnome-clock-status" || return 1
       if [ "$GNOME_REGION" -eq 1 ]; then
@@ -424,6 +374,7 @@ save_region_snapshot() {
 
 restore_saved_file() {
   local status="$1" source="$2" target="$3" temporary
+  [ ! -L "$target" ] && [ ! -d "$target" ] || return 1
   case "$status" in
     present)
       mkdir -p "$(dirname "$target")" || return 1
@@ -435,6 +386,44 @@ restore_saved_file() {
     missing) rm -f "$target" || return 1 ;;
     *) return 1 ;;
   esac
+}
+
+restore_environment() {
+  local source="$1" status before current temporary
+  status="$(cat "$source/environment-status")" || return 1
+  case "$status" in
+    present) before="$source/environment.d"; [ -f "$before" ] || return 1 ;;
+    missing) before=/dev/null ;;
+    *) return 1 ;;
+  esac
+  current="$PROFILE_ENV_FILE"
+  if [ ! -f "$current" ]; then restore_saved_file "$status" "$before" "$current"; return; fi
+  temporary="$(mktemp "$current.restore.XXXXXX")" || return 1
+  if ! awk '
+    function owned(line) {
+      return line ~ /^[ \t]*LC_(NUMERIC|MONETARY|TIME|MEASUREMENT|PAPER|ADDRESS|NAME|TELEPHONE|COLLATE)[ \t]*=/
+    }
+    FILENAME==ARGV[1] {
+      if (owned($0)) saved[++n]=$0
+      else original[++o]=$0
+      next
+    }
+    !owned($0) {
+      if ($0!=original[++p]) changed=1
+      print
+    }
+    END {
+      for (i=1;i<=n;i++) print saved[i]
+      if (!changed && o==p) exit 3
+    }
+  ' "$before" "$current" > "$temporary"; then
+    local outcome="${PIPESTATUS[0]}"
+    rm -f "$temporary"
+    [ "$outcome" = 3 ] || return 1
+    restore_saved_file "$status" "$before" "$current"
+    return
+  fi
+  mv -f "$temporary" "$current"
 }
 
 restore_region_snapshot() {
@@ -477,6 +466,12 @@ restore_region_snapshot() {
       rm -f "$verification"
       ;;
     linux)
+      target="$(cat "$source/environment-path")" || return 1
+      [ "$target" = "$PROFILE_ENV_FILE" ] && [ ! -L "$target" ] && [ ! -d "$target" ] ||
+        { err "The original environment.d location is unavailable. Backup retained."; return 1; }
+      if [ -d "$source/plasma" ]; then
+        plasma_tools && plasma_apply "$source" || return 1
+      fi
       status="$(cat "$source/gnome-region-status" 2>/dev/null)"
       case "$status" in
         1)
@@ -495,9 +490,7 @@ restore_region_snapshot() {
         0) ;;
         *) failed=1 ;;
       esac
-      target="$(cat "$source/environment-path")" || return 1
-      [ -n "$target" ] || return 1
-      restore_saved_file "$(cat "$source/environment-status" 2>/dev/null)" "$source/environment.d" "$target" || failed=1
+      restore_environment "$source" || failed=1
       ;;
   esac
   if [ "$failed" -ne 0 ]; then
@@ -585,13 +578,13 @@ apply_linux_region_profile() {
         { key=$0; sub(/^[ \t]*/, "", key); sub(/[ \t]*=.*/, "", key); if (!(key in remove)) print }
       ' "$PROFILE_ENV_FILE" || exit 1
     fi
-    printf '# eurozone: regional categories only; preserve LANG and LC_MESSAGES.\n' || exit 1
     for category in "${LOCALE_CATEGORIES[@]}"; do
       printf '%s=%s\n' "$category" "$POSIX_LOCALE" || exit 1
     done
   ) > "$temporary" || ! mv -f "$temporary" "$PROFILE_ENV_FILE"; then
     rm -f "$temporary"; return 1
   fi
+  if [ "$PLASMA_FORMATS" -eq 1 ]; then plasma_apply || return 1; fi
   if [ "$GNOME_REGION" -eq 1 ]; then
     gsettings set org.gnome.system.locale region "'$POSIX_LOCALE'" &&
       [ "$(gsettings get org.gnome.system.locale region)" = "'$POSIX_LOCALE'" ] || return 1
@@ -603,16 +596,22 @@ apply_linux_region_profile() {
 }
 
 apply_region_profile() {
-  local transaction temporary failed=0
   load_profile "$1" && region_preflight || return 1
+  with_config_lock apply_region_locked
+}
+
+apply_region_locked() {
+  local transaction temporary failed=0
   if [ -e "$PROFILE_BACKUP_DIR" ]; then
     [ -f "$PROFILE_BACKUP_DIR/ready" ] && [ "$(cat "$PROFILE_BACKUP_DIR/version" 2>/dev/null)" = 3 ] &&
       [ "$(cat "$PROFILE_BACKUP_DIR/os" 2>/dev/null)" = "$EZ_OS" ] || {
         err "existing backup is incompatible/incomplete or from v2; use --restore-profile before setup; backup retained"; return 1;
       }
     if [ "$EZ_OS" = linux ]; then
-      if { [ "$GNOME_REGION" -eq 1 ] && [ "$(cat "$PROFILE_BACKUP_DIR/gnome-region-status")" != 1 ]; } ||
-          { [ "$GNOME_CLOCK" -eq 1 ] && [ "$(cat "$PROFILE_BACKUP_DIR/gnome-clock-status")" != 1 ]; } ||
+      if [ "$(cat "$PROFILE_BACKUP_DIR/gnome-region-status")" != "$GNOME_REGION" ] ||
+          [ "$(cat "$PROFILE_BACKUP_DIR/gnome-clock-status")" != "$GNOME_CLOCK" ] ||
+          { [ "$PLASMA_FORMATS" = 1 ] && [ ! -d "$PROFILE_BACKUP_DIR/plasma" ]; } ||
+          { [ "$PLASMA_FORMATS" = 0 ] && [ -d "$PROFILE_BACKUP_DIR/plasma" ]; } ||
           [ "$(cat "$PROFILE_BACKUP_DIR/environment-path")" != "$PROFILE_ENV_FILE" ]; then
         err "regional backend/config location changed; restore the existing backup before setup"; return 1
       fi
@@ -663,7 +662,11 @@ apply_region_profile() {
     if grep -q '^[[:space:]]*LC_ALL[[:space:]]*=' "$PROFILE_ENV_FILE"; then
       err "the preserved environment.d LC_ALL assignment can override the configured LC_* categories"
     fi
-    if [ "$GNOME_REGION" -eq 0 ]; then ok "environment.d only: GNOME region was not changed"; fi
+    if [ "$PLASMA_FORMATS" -eq 1 ]; then
+      ok "KDE Plasma formats saved. The display language is unchanged."
+    elif [ "$GNOME_REGION" -eq 0 ]; then
+      ok "environment.d only: GNOME region was not changed"
+    fi
     if [ "$GNOME_CLOCK" -eq 0 ]; then ok "GNOME clock was not changed"; fi
   else
     ok "A4 follows country/printer defaults; apps may ignore global preferences or the ICU EUR override"
@@ -720,7 +723,9 @@ restore_legacy_region_profile() {
   rm -f "$PROFILE_ACTIVE_FILE"
 }
 
-restore_region_profile() {
+restore_region_profile() { with_config_lock restore_region_locked; }
+
+restore_region_locked() {
   [ -f "$PROFILE_BACKUP_DIR/ready" ] || { err "no saved regional settings to restore"; return 1; }
   if [ ! -e "$PROFILE_BACKUP_DIR/version" ]; then
     restore_legacy_region_profile || { err "legacy restore failed or backup is invalid; backup retained"; return 1; }
@@ -747,346 +752,104 @@ select_region_profile() {
   esac
 }
 
-symbol_for() {
-  case "$1" in
-    euro)   printf '%s' '€' ;;
-    dollar) printf '%s' '$' ;;
-    *)      printf '%s' '?' ;;
-  esac
-}
-
-probe_keycode() {
-  if [ -f "$KEY_FILE" ]; then
-    cat "$KEY_FILE"
-    return
-  fi
-  if command -v xmodmap >/dev/null 2>&1; then
-    kc="$(xmodmap -pke 2>/dev/null | awk '
-      $1=="keycode" && $3=="=" && $4=="4" { print $2; exit }
-    ' || true)"
-    if [ -n "${kc:-}" ]; then
-      printf '%s\n' "$kc" > "$KEY_FILE"
-      printf '%s\n' "$kc"
-      return
-    fi
-  fi
-  printf '%s\n' "13" > "$KEY_FILE"
-  printf '%s\n' "13"
-}
-
-apply_linux_xkb() {
-  local mode="$1" kc="$2" key_name shifted map_file edited_file
-  map_file="$(mktemp "$CACHE_DIR/.eurozone-keymap.XXXXXX")" || return 1
-  edited_file="$map_file.edited"
-  if ! xkbcomp -xkb "$DISPLAY" "$map_file" >/dev/null 2>&1; then
-    rm -f "$map_file" "$edited_file"
-    err "could not read the active XKB keyboard map"
-    return 1
-  fi
-  key_name="$(awk -v wanted="$kc" '
-    /xkb_keycodes[[:space:]]/ { in_keycodes=1; next }
-    in_keycodes && /};/ { in_keycodes=0; next }
-    in_keycodes {
-      name=$1; code=$3; sub(/;$/, "", code)
-      if (name ~ /^<[^>]+>$/ && $2 == "=" && code == wanted) {
-        sub(/^</, "", name); sub(/>$/, "", name); print name; exit
-      }
-    }
-  ' "$map_file")"
-  if [ -z "$key_name" ]; then
-    rm -f "$map_file" "$edited_file"
-    err "XKB has no key name for keycode $kc"
-    return 1
-  fi
-  case "$mode" in
-    euro) shifted="EuroSign" ;;
-    dollar) shifted="dollar" ;;
-  esac
-  if ! awk -v target="<$key_name>" -v symbol="$shifted" '
-    $1 == "key" && $2 == target { in_target=1 }
-    in_target && ((/symbols/ && /\[/) || ($1 == "key" && /\[/)) {
-      if (sub(/,[[:space:]]*[^],]+/, ", " symbol)) changed=1
-    }
-    in_target && /};/ { in_target=0 }
-    { print }
-    END { if (!changed) exit 1 }
-  ' "$map_file" > "$edited_file"; then
-    rm -f "$map_file" "$edited_file"
-    err "could not find a Shift level for XKB key <$key_name>"
-    return 1
-  fi
-  if ! xkbcomp -w0 "$edited_file" "$DISPLAY" >/dev/null 2>&1; then
-    rm -f "$map_file" "$edited_file"
-    err "XKB rejected the $mode mapping for key <$key_name>"
-    return 1
-  fi
-  rm -f "$map_file" "$edited_file"
-  ok "Shift+4 -> $(symbol_for "$mode")   XKB key <$key_name> (keycode $kc)"
-}
-
-apply_linux() {
-  local mode="$1" kc shifted
-  if [ "${XDG_SESSION_TYPE:-}" = wayland ] || [ -n "${WAYLAND_DISPLAY:-}" ]; then
-    err "X11 remapping does not cover native Wayland apps; use your compositor's keyboard configuration"
-    return 1
-  fi
-  if ! command -v xmodmap >/dev/null 2>&1; then
-    err "xmodmap not found (needed to identify the X11 keycode)"
-    return 1
-  fi
-  if [ -z "${DISPLAY:-}" ]; then
-    err "no DISPLAY — X11 remap skipped, mode still saved"
-    return 1
-  fi
-  kc="$(probe_keycode)"
-  mkdir -p "$CACHE_DIR"
-  if command -v xkbcomp >/dev/null 2>&1; then
-    apply_linux_xkb "$mode" "$kc"
-    return $?
-  fi
-  xmodmap -pke 2>/dev/null | awk -v k="$kc" '$1=="keycode" && $2==k { print; exit }' > "$PREV_FILE" || true
-  case "$mode" in
-    euro)   shifted="EuroSign" ;;
-    dollar) shifted="dollar" ;;
-  esac
-  if ! xmodmap -e "keycode ${kc} = 4 ${shifted} 4 ${shifted}"; then
-    err "xmodmap could not apply the saved $mode mode"
-    return 1
-  fi
-  ok "Shift+4 -> $(symbol_for "$mode")   keycode ${kc}"
-}
-
-karabiner_cli() {
-  local cli
-  cli="$(type -P karabiner_cli || true)"
-  if [ -n "$cli" ]; then
-    printf '%s\n' "$cli"
-  elif [ -x "/Library/Application Support/org.pqrs/Karabiner-Elements/bin/karabiner_cli" ]; then
-    printf '%s\n' "/Library/Application Support/org.pqrs/Karabiner-Elements/bin/karabiner_cli"
-  fi
-}
-
-apply_macos() {
-  local mode="$1" dest cli value
-  dest="$KARABINER_RULES_DIR/eurozone.json"
-  mkdir -p "$KARABINER_RULES_DIR"
-  cat > "$dest" <<'EOF'
-{
-  "title": "eurozone Shift+4",
-  "rules": [
-    {
-      "description": "eurozone: Shift+4 -> euro (US: Option+Shift+2)",
-      "manipulators": [
-        {
-          "type": "basic",
-          "from": { "key_code": "4", "modifiers": { "mandatory": ["shift"], "optional": ["caps_lock"] } },
-          "conditions": [ { "type": "variable_if", "name": "eurozone_enabled", "value": 1 } ],
-          "to": [ { "key_code": "2", "modifiers": ["left_option", "left_shift"] } ]
-        }
-      ]
-    }
-  ]
-}
-EOF
-  cli="$(karabiner_cli)"
-  if [ "$mode" = "euro" ]; then value=1; else value=0; fi
-  if [ -n "$cli" ]; then
-    local attempt
-    for attempt in 1 2 3 4 5 6 7 8 9 10; do
-      if "$cli" --set-variables "{\"eurozone_enabled\":$value}" >/dev/null 2>&1; then
-        break
-      fi
-      if [ "$attempt" -eq 10 ]; then
-        err "Karabiner did not accept the saved mode after 10 attempts"
-        return 1
-      fi
-      sleep 1
-    done
-  elif [ "$mode" = "euro" ]; then
-    err "karabiner_cli not found; install Karabiner-Elements to apply euro mode"
-    return 1
-  fi
-  if [ "$mode" = "euro" ]; then
-    ok "wrote Karabiner rule  $dest"
-    ok "enable eurozone once in Karabiner-Elements; startup restores it after login"
-  else
-    ok "Shift+4 -> $   Karabiner variable disabled"
-  fi
-}
-
-apply_now() {
+show_doctor() {
   local mode
   mode="$(read_mode)"
-  case "$EZ_OS" in
-    linux)   apply_linux "$mode" ;;
-    macos)   apply_macos "$mode" ;;
-    windows) ok "use eurozone.cmd on Windows" ;;
-    *)       ok "mode saved, no hook for this OS" ;;
-  esac
+  ok "Eurozone $VERSION  •  $EZ_OS"
+  ok "Config      $CONF_DIR"
+  ok "Keyboard    $mode"
+  keyboard_status || true
+  if [ -f "$STARTUP_FILE" ]; then ok "Sign-in     registered"; else ok "Sign-in     no login item"; fi
+  if [ -f "$PROFILE_ACTIVE_FILE" ]; then
+    ok "Profile     $(cat "$PROFILE_ACTIVE_FILE")"
+    verify_region_profile || true
+  else
+    ok "Profile     none selected"
+  fi
+  if [ "$EZ_OS" = linux ]; then
+    ok "Desktop     ${XDG_CURRENT_DESKTOP:-unknown} (${XDG_SESSION_TYPE:-unknown})"
+    ok "Display     ${DISPLAY:-no X11 display}"
+    ok "xkbcomp     $(command -v xkbcomp || printf 'missing')"
+    if [ -n "${LC_ALL:-}" ]; then err "LC_ALL=$LC_ALL overrides individual locale categories."; fi
+  elif [ "$EZ_OS" = macos ]; then
+    ok "Region      $(defaults read -g AppleLocale 2>/dev/null || echo system default)"
+    ok "Karabiner   $(karabiner_cli)"
+  fi
 }
-
-show_doctor() {
-  printf '\n'
-  ok "version   ${VERSION}"
-  ok "os        $EZ_OS  ($(uname -s 2>/dev/null || echo ?))"
-  ok "mode      $(read_mode)  $(symbol_for "$(read_mode)")"
-  if [ -f "$PROFILE_ACTIVE_FILE" ]; then ok "profile   $(cat "$PROFILE_ACTIVE_FILE")"; else ok "profile   not set"; fi
-  ok "config    ${CONF_DIR}"
-  case "$EZ_OS" in
-    linux)
-      if [ -f "$AUTOSTART_FILE" ]; then ok "startup   registered"; else ok "startup   not registered"; fi
-      ok "session   ${XDG_SESSION_TYPE:-unknown}"
-      if command -v gsettings >/dev/null 2>&1 && gsettings list-schemas 2>/dev/null | grep -qx 'org.gnome.system.locale'; then
-        ok "region    $(gsettings get org.gnome.system.locale region 2>/dev/null || echo unavailable)"
-      else
-        ok "region    environment.d (if configured)"
-      fi
-      ok "DISPLAY   ${DISPLAY:-none}"
-      if command -v xmodmap >/dev/null 2>&1; then
-        ok "xmodmap   $(command -v xmodmap)"
-        if [ -f "$KEY_FILE" ]; then ok "keycode 4 $(cat "$KEY_FILE")"; else ok "keycode 4 not probed"; fi
-      else
-        ok "xmodmap   missing"
-      fi
-      if command -v xkbcomp >/dev/null 2>&1; then
-        ok "xkbcomp   $(command -v xkbcomp)"
-      else
-        ok "xkbcomp   missing (using xmodmap fallback)"
-      fi
-      ;;
-    macos)
-      if [ -f "$MAC_LAUNCH_AGENT" ]; then ok "startup   registered"; else ok "startup   not registered"; fi
-      ok "region    $(defaults read -g AppleLocale 2>/dev/null || echo system default)"
-      cli="$(karabiner_cli)"
-      if [ -n "$cli" ]; then
-        ok "karabiner_cli  $cli"
-      else
-        ok "karabiner_cli  missing"
-      fi
-      ;;
-  esac
-  printf '\n  press Enter to go back\n'
-  read -r _ || true
-}
-
-LAST_MSG=""
 
 show_menu() {
+  local choice
   while true; do
-    clear 2>/dev/null || printf '\033[2J\033[H'
-    banner
-    printf '\n'
-    mode="$(read_mode)"
-    printf '  now  %s  Shift+4 -> %s\n' "$mode" "$(symbol_for "$mode")"
-    if [ -n "$LAST_MSG" ]; then
-      printf '%s\n' "  ${EZ_BLUE}${LAST_MSG}${EZ_RST}"
-    fi
-    printf '\n'
-    printf '  7  European setup (recommended; Enter default)\n'
-    printf '     country formats, euro, time and unit preferences\n\n'
-    if [ "$mode" = "euro" ]; then
-      printf '  1  euro     Shift+4 becomes €  [active]\n'
-    else
-      printf '  1  euro     Shift+4 becomes €\n'
-    fi
-    if [ "$mode" = "dollar" ]; then
-      printf '  2  dollar   Shift+4 becomes $  [active]\n'
-    else
-      printf '  2  dollar   Shift+4 becomes $\n'
-    fi
-    printf '  3  doctor\n'
-    printf '  4  quit\n'
-    printf '  5  country / regional format profile\n'
-    printf '  6  restore previous regional settings\n'
-    printf '\n'
-    printf '  '
-    if ! read -r choice; then
-      printf '\n'
-      return
-    fi
-    choice="$(printf '%s' "$choice" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')"
+    printf '\n  %sEurozone %s%s\n\n' "$EZ_BLUE" "$VERSION" "$EZ_RST"
+    keyboard_status || true
+    if [ -f "$PROFILE_ACTIVE_FILE" ]; then ok "Profile     $(cat "$PROFILE_ACTIVE_FILE")"; fi
+    printf '\n  1  Turn on Shift+4 for €\n'
+    printf '  2  Turn off the shortcut\n'
+    printf '  3  Check settings\n'
+    printf '  4  Quit\n'
+    printf '  6  Restore original regional settings\n'
+    printf '  7  Set European regional formats (Enter)\n'
+    if [ "$EZ_OS" = linux ]; then printf '  8  Set AltGr+E for € in GNOME\n'; fi
+    printf '  9  Convert currency and units\n'
+    printf '  i  Install or update Eurozone\n'
+    printf '  u  Uninstall Eurozone\n\n  Choice [7]  '
+    IFS= read -r choice || return 0
     case "$choice" in
-      1|e|euro)
-        if keyboard_action euro; then
-          LAST_MSG="applied euro"
-        else
-          LAST_MSG="euro keyboard action failed"
-        fi
-        ;;
-      2|d|dollar)
-        if keyboard_action dollar; then
-          LAST_MSG="applied dollar"
-        else
-          LAST_MSG="dollar keyboard action failed"
-        fi
-        ;;
-      3)
-        clear 2>/dev/null || true
-        banner
-        show_doctor
-        ;;
-      4|q|quit|x|exit)
-        return
-        ;;
-      5|7|"")
-        if select_region_profile; then LAST_MSG="European setup saved"; else LAST_MSG="setup was not applied"; fi
-        ;;
-      6)
-        if restore_region_profile; then LAST_MSG="previous regional settings restored"; else LAST_MSG="restore failed"; fi
-        ;;
-      *)
-        LAST_MSG="type 1–7 (Enter for European setup)"
-        ;;
+      1|e|euro) keyboard_action euro ;;
+      2|d|dollar) keyboard_action dollar ;;
+      3) show_doctor ;;
+      4|q|quit|x|exit) return 0 ;;
+      5|7|"") select_region_profile ;;
+      6) restore_region_profile ;;
+      8) keyboard_action altgr ;;
+      9) open_converter ;;
+      i|I) install_app ;;
+      u|U)
+        printf '  Remove the app and turn off its shortcut? [y/N] '
+        IFS= read -r choice || return 0
+        case "$choice" in y|Y|yes) uninstall_app && return 0 ;; esac ;;
+      *) err "Choose one of the listed actions." ;;
     esac
   done
 }
 
 show_help() {
   printf '%s\n' \
-    "eurozone $VERSION — European regional setup" \
+    "eurozone $VERSION" \
     'Usage: eurozone [--config-dir DIR] COMMAND' \
-    '  --setup [ID]       Apply comprehensive setup (default IE-EN)' \
-    '  --profile ID       Alias for comprehensive setup; ID required' \
-    '  --preview [ID]     Read-only detailed preview (default IE-EN)' \
-    '  --list-profiles    List country IDs and locale codes' \
+    '  --install          Install or update for this account' \
+    '  --uninstall        Disable the shortcut and remove the app' \
+    '  --menu | --app     Open the terminal menu or desktop controls' \
+    '  --convert          Open the offline currency and unit converter' \
+    '  --setup [ID]       Set regional formats (default IE-EN)' \
+    '  --profile ID       Same setup with an explicit profile' \
+    '  --preview [ID]     Read-only examples and scope' \
+    '  --list-profiles    List countries and locales' \
     '  --restore-profile Restore the original regional settings' \
-    '  --help            Read-only help' \
-    '  --version         Print the version' \
-    '  euro | dollar     Optional Shift+4 remap and keyboard login startup' \
-    '  --startup         Reapply only the saved keyboard mode' \
-    '  No arguments: menu; Enter/7 opens recommended setup and confirmation.' \
-    '  Legacy menu/CLI actions 1–6 remain available; 5 opens country setup.' \
-    'Regional setup preserves display language, keyboard layout and time zone.' \
-    'Linux requires installed EUR locale data and GNOME or a systemd user session.' \
-    'Locale/app limitations are shown by --preview; native Wayland remapping is not supported.'
+    '  --verify-profile  Check the active profile against saved settings' \
+    '  --on | euro        Shift+4 for € on Linux/X11 or macOS with Karabiner' \
+    '  --altgr            AltGr+E with GNOME, including Wayland' \
+    '  --off | dollar     Restore the original shortcut and remove startup' \
+    '  --status           Check the configured shortcut (exit 0 on, 1 off)' \
+    '  --doctor           Show settings and session diagnostics' \
+    '  --help | --version Print help or version' \
+    'Regional setup preserves display language, keyboard layout and time zone.'
 }
 
-keyboard_action() {
-  write_mode "$1" || return 1
-  install_startup || { err "could not register keyboard login startup"; return 1; }
-  apply_now
-}
-
-command_name="$(printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]')"
+command_name="$(printf '%s' "${1:-}" | LC_ALL=C tr '[:upper:]' '[:lower:]')"
 case "$command_name" in
   --profile)
     [ "$#" -eq 2 ] && [ -n "${2:-}" ] && [[ "$2" != --* ]] || {
       err "usage: eurozone --profile PROFILE_ID"; exit 2;
-    }
-    load_profile "$2" || exit 2
-    ;;
+    } ;;
   --setup|--preview)
     [ "$#" -le 2 ] && { [ "$#" -eq 1 ] || { [ -n "${2:-}" ] && [[ "$2" != --* ]]; }; } || {
       err "usage: eurozone $command_name [PROFILE_ID]"; exit 2;
-    }
-    load_profile "${2:-IE-EN}" || exit 2
-    ;;
+    } ;;
   "")
-    [ "$#" -eq 0 ] || { err "empty command is invalid; use --help"; exit 2; }
-    ;;
-  --help|-h|--version|--list-profiles|--restore-profile|--startup|1|euro|eur|2|dollar|usd|3|4|quit|5|profile|6|restore-profile|7)
-    [ "$#" -eq 1 ] || { err "unexpected arguments; use --help"; exit 2; }
-    ;;
+    [ "$#" -eq 0 ] || { err "empty command is invalid; use --help"; exit 2; } ;;
+  --help|-h|--version|--list-profiles|--restore-profile|--verify-profile|--startup|--install|--uninstall|--app|--menu|--on|--off|--altgr|--status|--doctor|--convert|1|euro|eur|2|dollar|usd|3|4|quit|5|profile|6|restore-profile|7|8|9)
+    [ "$#" -eq 1 ] || { err "unexpected arguments; use --help"; exit 2; } ;;
   *) err "unknown command '$1'; use --help"; exit 2 ;;
 esac
 
@@ -1097,14 +860,18 @@ case "$command_name" in
   --preview) preview_region_profile "${2:-IE-EN}" ;;
   --profile|--setup) apply_region_profile "${2:-IE-EN}" ;;
   --restore-profile|6|restore-profile) restore_region_profile ;;
-  --startup)
-    mkdir -p "$CONF_DIR" "$CACHE_DIR" || exit 1
-    apply_now
-    ;;
-  "") show_menu ;;
-  1|euro|eur) keyboard_action euro ;;
-  2|dollar|usd) keyboard_action dollar ;;
-  3) banner; show_doctor ;;
+  --verify-profile) verify_region_profile ;;
+  --startup) keyboard_action euro yes ;;
+  --menu|"") show_menu ;;
+  --app) . "$SCRIPT_DIR/unix/dialogs.sh" && show_app ;;
+  --install) install_app ;;
+  --uninstall) uninstall_app ;;
+  --status) keyboard_status ;;
+  --on|1|euro|eur) keyboard_action euro ;;
+  --off|2|dollar|usd) keyboard_action dollar ;;
+  --doctor|3) show_doctor ;;
   4|quit) exit 0 ;;
   5|profile|7) select_region_profile ;;
+  --altgr|8) keyboard_action altgr ;;
+  --convert|9) open_converter ;;
 esac

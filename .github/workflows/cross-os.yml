@@ -25,14 +25,15 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7.0.1
 
       - name: Check shell syntax and shared country profiles
         shell: bash
         run: |
-          for script in eurozone eurozone.command tests/*.sh; do bash -n "$script"; done
+          for script in eurozone *.command unix/*.sh tests/*.sh; do bash -n "$script"; done
           bash tests/profile-catalog-smoke.sh
           bash tests/unix-isolated-smoke.sh
+          node --test tests/converter.test.cjs
 
       - name: Check isolated Windows parsing and regional behavior
         if: runner.os == 'Windows'
@@ -51,12 +52,13 @@ jobs:
 
       - name: Keep the tested Windows installer
         if: runner.os == 'Windows'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: Eurozone-Windows
           path: |
             Eurozone.exe
             Eurozone-window.png
+            Eurozone-region.png
           if-no-files-found: error
 
       - name: Apply and restore macOS user region
@@ -67,15 +69,29 @@ jobs:
           /bin/bash tests/unix-isolated-smoke.sh
           /bin/bash tests/macos-profile-smoke.sh
 
-      - name: Apply and restore Linux GNOME user region
+      - name: Test X11 input, GNOME settings and KDE Plasma formats
         if: runner.os == 'Linux'
         shell: bash
         run: |
           sudo apt-get update
-          sudo apt-get install -y dbus-daemon dbus-x11 dconf-gsettings-backend gsettings-desktop-schemas locales x11-xkb-utils x11-xserver-utils xvfb
+          sudo apt-get install -y dbus-daemon dbus-x11 dconf-gsettings-backend gsettings-desktop-schemas locales x11-xkb-utils x11-xserver-utils xvfb desktop-file-utils xdotool python3-gi gir1.2-gtk-3.0 libkf5config-bin
           sudo sed -i '/^# *de_DE.UTF-8 UTF-8/s/^# *//' /etc/locale.gen
           sudo sed -i '/^# *fr_FR.UTF-8 UTF-8/s/^# *//' /etc/locale.gen
           sudo sed -i '/^# *en_IE.UTF-8 UTF-8/s/^# *//' /etc/locale.gen
           sudo locale-gen
           xvfb-run -a --server-args='-noreset' bash tests/linux-x11-key-smoke.sh
           bash tests/linux-profile-smoke.sh
+          bash tests/linux-plasma-smoke.sh
+
+      - name: Check standalone converter in Chrome, Edge and WebKit
+        shell: bash
+        run: |
+          npm install --prefix "$RUNNER_TEMP/converter" --no-audit --no-fund --ignore-scripts playwright-core@1.66.1
+          export NODE_PATH="$RUNNER_TEMP/converter/node_modules"
+          case "$RUNNER_OS" in
+            macOS)
+              export EUROZONE_BROWSER=webkit
+              node "$NODE_PATH/playwright-core/cli.js" install webkit ;;
+            Windows) export EUROZONE_BROWSER=msedge ;;
+          esac
+          node tests/converter-browser.cjs

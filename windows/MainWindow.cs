@@ -11,7 +11,8 @@ namespace Eurozone
         public IntPtr Target;
         public bool Active { get; private set; }
         Button toggle;
-        Label status, description, version;
+        Label heading, status, description, testLabel;
+        CheckBox useControl;
         LinkLabel disableStartup;
         TextBox test;
         readonly NotifyIcon tray;
@@ -28,11 +29,35 @@ namespace Eurozone
             Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
             menu = new ContextMenuStrip();
             menu.Items.Add("Open Eurozone", null, delegate { Open(); });
-            menu.Items.Add("Turn off Shift+4", null, delegate { if (!Switch(false)) Open(); });
-            tray = new NotifyIcon { Icon = Icon, ContextMenuStrip = menu, Text = "Eurozone · Shift+4 types €" };
+            menu.Items.Add("Currency and unit converter", null, delegate { OpenConverter(); });
+            menu.Items.Add("Turn off shortcut", null, delegate { if (!Switch(false)) Open(); });
+            tray = new NotifyIcon { Icon = Icon, ContextMenuStrip = menu, Text = "Eurozone" };
             tray.MouseClick += delegate(object sender, MouseEventArgs e) { if (e.Button == MouseButtons.Left) Open(); };
             idle.Tick += delegate { if (!Visible && !Active) Quit(); };
             idle.Start();
+        }
+
+        void OpenConverter()
+        {
+            try
+            {
+                string page = Path.Combine(Program.Folder, "Eurozone-Converter.html");
+                if (!File.Exists(page)) throw new IOException("Reinstall Eurozone to restore the converter.");
+                Process.Start(new ProcessStartInfo(page) { UseShellExecute = true });
+            }
+            catch (Exception ex) { MessageBox.Show(ex.Message, "Eurozone", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+        }
+
+        void ToolButton(string text, int x, int index, EventHandler click)
+        {
+            var button = new Button {
+                Text = text, ForeColor = blue, BackColor = Color.FromArgb(240, 245, 255),
+                Location = new Point(x, 336), Size = new Size(202, 44),
+                Cursor = Cursors.Hand, FlatStyle = FlatStyle.Flat, TabIndex = index
+            };
+            button.FlatAppearance.BorderSize = 0;
+            button.Click += click;
+            Controls.Add(button);
         }
 
         void BuildWindow()
@@ -45,41 +70,47 @@ namespace Eurozone
             MaximizeBox = false;
             AutoScaleDimensions = new SizeF(96f, 96f);
             AutoScaleMode = AutoScaleMode.Dpi;
-            ClientSize = new Size(440, 352);
+            ClientSize = new Size(464, 431);
 
-            AddLabel("Shift + 4   →   €", 22, 20, 275, 48, 20, FontStyle.Bold);
-            status = AddLabel("", 299, 28, 115, 32, 11, FontStyle.Bold);
+            heading = AddLabel("", 22, 16, 313, 48, 19, FontStyle.Bold);
+            status = AddLabel("", 339, 25, 101, 32, 11, FontStyle.Bold);
             status.TextAlign = ContentAlignment.MiddleCenter;
-            description = AddLabel("", 24, 78, 392, 62, 10, FontStyle.Regular);
+            description = AddLabel("", 24, 69, 416, 62, 10, FontStyle.Regular);
+            useControl = new CheckBox {
+                Text = "Use Ctrl + Shift + 4 to keep Shift + 4 free",
+                Location = new Point(24, 134), Size = new Size(416, 28),
+                TabIndex = 0, Checked = Program.UseControl
+            };
+            useControl.CheckedChanged += delegate {
+                try { Program.SelectShortcut(useControl.Checked); RefreshState(""); }
+                catch (Exception ex) { useControl.Checked = Program.UseControl; RefreshState(ex.Message); }
+            };
+            Controls.Add(useControl);
             toggle = new Button {
-                Location = new Point(24, 148), Size = new Size(392, 46), FlatStyle = FlatStyle.Flat,
+                Location = new Point(24, 176), Size = new Size(416, 46), FlatStyle = FlatStyle.Flat,
                 BackColor = blue, ForeColor = Color.White, Cursor = Cursors.Hand,
-                Font = new Font(Font, FontStyle.Bold), TabIndex = 0
+                Font = new Font(Font, FontStyle.Bold), TabIndex = 1
             };
             toggle.FlatAppearance.BorderSize = 0;
             toggle.Click += delegate { if (Switch(!Active) && Active) test.Focus(); };
             Controls.Add(toggle);
-            AddLabel("Try Shift + 4 here", 24, 211, 390, 26, 10, FontStyle.Regular);
+            testLabel = AddLabel("", 24, 238, 416, 26, 10, FontStyle.Regular);
             test = new TextBox {
-                Location = new Point(24, 241), Width = 392, Font = new Font("Segoe UI", 13),
-                AccessibleName = "Test Shift + 4", TabIndex = 1
+                Location = new Point(24, 270), Width = 416, Font = new Font("Segoe UI", 13),
+                TabIndex = 2
             };
             Controls.Add(test);
-            var region = new LinkLabel {
-                Location = new Point(22, 300), AutoSize = true, Text = "Regional settings…",
-                LinkColor = blue, TabIndex = 2
-            };
-            region.LinkClicked += delegate {
-                try { Process.Start(Path.Combine(Program.Folder, "eurozone.cmd"), "--menu"); }
-                catch (Exception ex) { MessageBox.Show(this, ex.Message, Text); }
-            };
-            Controls.Add(region);
-            version = AddLabel("Eurozone  " + new Version(Application.ProductVersion).ToString(3),
-                242, 299, 174, 24, 9, FontStyle.Regular);
+            ToolButton("Regional settings", 24, 3, delegate {
+                try { using (var dialog = new RegionWindow(Icon)) dialog.ShowDialog(this); }
+                catch (Exception ex) { MessageBox.Show(this, ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error); }
+            });
+            ToolButton("Converter", 238, 4, delegate { OpenConverter(); });
+            var version = AddLabel("Eurozone  " + new Version(Application.ProductVersion).ToString(3),
+                264, 392, 174, 24, 9, FontStyle.Regular);
             version.TextAlign = ContentAlignment.MiddleRight;
             disableStartup = new LinkLabel {
-                Location = new Point(269, 300), AutoSize = true, Text = "Turn off at sign-in",
-                LinkColor = blue, TabIndex = 3
+                Location = new Point(24, 394), AutoSize = true, Text = "Turn off at sign-in",
+                LinkColor = blue, TabIndex = 5
             };
             disableStartup.LinkClicked += delegate { Switch(false); };
             Controls.Add(disableStartup);
@@ -99,19 +130,25 @@ namespace Eurozone
 
         void RefreshState(string error)
         {
+            tray.Text = "Eurozone · " + Program.Chord + " types €";
             tray.Visible = Active;
             lastError = error;
             if (toggle == null) return;
+            heading.Text = Program.Chord.Replace("+", " + ") + "   →   €";
+            testLabel.Text = "Try " + Program.Chord + " here";
+            test.AccessibleName = testLabel.Text;
+            useControl.Enabled = !Active;
             status.Text = Active ? "ON" : "OFF";
             status.BackColor = Active ? Color.FromArgb(220, 248, 236) : Color.FromArgb(236, 241, 249);
             status.ForeColor = Active ? Color.FromArgb(0, 105, 74) : ink;
             toggle.Text = Active ? "Turn off" : "Turn on";
             disableStartup.Visible = !Active && error.Length > 0;
-            version.Visible = Active || error.Length == 0;
             description.ForeColor = error.Length > 0 ? Color.Firebrick : ink;
             description.Text = error.Length > 0 ? error : Active
-                ? "Starts when you sign in. Close this window to keep Eurozone running in the notification area."
-                : "Turn on to type € after every sign-in. This replaces the usual Shift + 4 character, even on layouts where it types 4.";
+                ? "Starts at sign-in. Close this window to leave the shortcut on in the tray. Turn it off to change keys."
+                : Program.UseControl
+                    ? "Turn on to type € after every sign-in. This replaces Ctrl+Shift+4 in apps that already use it."
+                    : "Turn on to type € after every sign-in. This replaces Shift+4, including on layouts where it types the digit 4.";
         }
 
         public void Open()
