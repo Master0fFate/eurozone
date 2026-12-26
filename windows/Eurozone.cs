@@ -1,4 +1,3 @@
-// Windows 10/11, .NET Framework 4.x. No global keyboard listener or clipboard.
 using System;
 using System.ComponentModel;
 using System.Diagnostics;
@@ -43,28 +42,46 @@ namespace Eurozone
                         throw new IOException("Windows has disabled Eurozone. Enable it in Settings > Apps > Startup, then try again.");
                 }
             }
-            Directory.CreateDirectory(Config);
-            string staged = Path.Combine(Config, ".mode-" + Guid.NewGuid().ToString("N"));
-            using (var key = Registry.CurrentUser.CreateSubKey(Run))
+            string target = on ? Startup : null;
+            string mode = on ? "euro" : "dollar";
+            bool saveMode = !File.Exists(ModeFile) || File.ReadAllText(ModeFile).Trim() != mode;
+            string previous;
+            using (var key = Registry.CurrentUser.OpenSubKey(Run))
+                previous = key == null ? null : key.GetValue(Name) as string;
+            if (!saveMode && previous == target) return;
+
+            string staged = null;
+            try
             {
-                string previous = key.GetValue(Name) as string;
-                try
+                if (saveMode)
                 {
-                    File.WriteAllText(staged, on ? "euro\r\n" : "dollar\r\n");
-                    if (on) key.SetValue(Name, Startup);
-                    else key.DeleteValue(Name, false);
-                    if ((string)key.GetValue(Name) != (on ? Startup : null))
-                        throw new IOException("Windows did not save the startup setting.");
+                    Directory.CreateDirectory(Config);
+                    staged = Path.Combine(Config, ".mode-" + Guid.NewGuid().ToString("N"));
+                    File.WriteAllText(staged, mode + "\r\n");
+                }
+                if (previous != target) SetStartup(target);
+                if (saveMode)
+                {
                     if (File.Exists(ModeFile)) File.Replace(staged, ModeFile, null);
                     else File.Move(staged, ModeFile);
                 }
-                catch
-                {
-                    if (previous != null) key.SetValue(Name, previous);
-                    else key.DeleteValue(Name, false);
-                    throw;
-                }
-                finally { if (File.Exists(staged)) File.Delete(staged); }
+            }
+            catch
+            {
+                if (previous != target) SetStartup(previous);
+                throw;
+            }
+            finally { if (staged != null && File.Exists(staged)) File.Delete(staged); }
+        }
+
+        static void SetStartup(string command)
+        {
+            using (var key = Registry.CurrentUser.CreateSubKey(Run))
+            {
+                if (command == null) key.DeleteValue(Name, false);
+                else key.SetValue(Name, command);
+                if ((string)key.GetValue(Name) != command)
+                    throw new IOException("Windows did not save the startup setting.");
             }
         }
 
@@ -79,9 +96,10 @@ namespace Eurozone
             catch (UnauthorizedAccessException) { }
         }
 
-        // A message-only window is scoped to this desktop. Commands carry no
-        // paths, text or pointers. Wait for the actual registration result.
         const string WindowName = "Eurozone.Shift4.5A8349E8";
+        const string GateName = @"Local\" + WindowName;
+        const string ReadyName = GateName + ".Ready";
+        const int WmHotkey = 0x0312;
         static readonly IntPtr MessageOnly = new IntPtr(-3);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string name);
@@ -109,7 +127,7 @@ namespace Eurozone
                     case Disable: ok = app.Switch(false); break;
                     case Status: ok = app.Active; break;
                     case Shutdown: app.Quit(); break;
-                    case 0x0312: // WM_HOTKEY
+                    case WmHotkey:
                         if (app.Active && m.WParam.ToInt32() == Hotkey.Id) app.TypeEuro();
                         break;
                     default: base.WndProc(ref m); return;
@@ -127,8 +145,7 @@ namespace Eurozone
         static int Send(IntPtr hwnd, int request)
         {
             if (request == 0) return 0;
-            // Window activation and shutdown can themselves send messages.
-            // Let the UI thread handle them outside the caller's SendMessage.
+
             if (request == Show || request == Shutdown)
             {
                 if (!PostMessage(hwnd, request, IntPtr.Zero, IntPtr.Zero))
@@ -156,9 +173,7 @@ namespace Eurozone
                 default: return 2;
             }
 
-            // Serialize the find/create step, including a simultaneous login
-            // and Start menu launch. Release the gate before sending messages.
-            using (var gate = new Mutex(false, @"Local\Eurozone.Shift4.5A8349E8"))
+            using (var gate = new Mutex(false, GateName))
             {
                 try { if (!gate.WaitOne(10000)) throw new TimeoutException("Eurozone is busy."); }
                 catch (AbandonedMutexException) { }
@@ -176,25 +191,34 @@ namespace Eurozone
                 }
                 if (request == Enable)
                 {
-                    gate.ReleaseMutex();
-                    using (var child = Process.Start(Application.ExecutablePath, "--background"))
+                    using (var ready = new EventWaitHandle(false, EventResetMode.ManualReset, ReadyName))
                     {
-                        var clock = Stopwatch.StartNew();
-                        while ((hwnd = FindWindowEx(MessageOnly, IntPtr.Zero, null, WindowName)) == IntPtr.Zero)
+                        gate.ReleaseMutex();
+                        using (Process.Start(Application.ExecutablePath, "--background"))
                         {
-                            if (clock.ElapsedMilliseconds > 10000 || child.HasExited)
-                                throw new IOException("Eurozone could not start. Try opening it from Start.");
-                            Thread.Sleep(50);
+                            if (!ready.WaitOne(10000))
+                                throw new TimeoutException("Eurozone did not start. Try opening it from Start.");
                         }
+                        hwnd = FindWindowEx(MessageOnly, IntPtr.Zero, null, WindowName);
+                        if (hwnd == IntPtr.Zero) throw new IOException("Eurozone exited before activation.");
                     }
                     return Send(hwnd, request);
                 }
                 bool restore = command != "--background" && SavedOn();
                 if (command == "--startup" && !restore) { gate.ReleaseMutex(); return 0; }
+                Application.ThreadException += delegate(object sender, ThreadExceptionEventArgs e) {
+                    Log(e.Exception.ToString());
+                    Application.ExitThread();
+                };
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
                 using (var window = new MainWindow())
                 using (var endpoint = new Endpoint(window))
                 {
                     window.Target = endpoint.Handle;
+                    EventWaitHandle ready;
+                    if (EventWaitHandle.TryOpenExisting(ReadyName, out ready))
+                        using (ready) ready.Set();
                     gate.ReleaseMutex();
                     if (restore) window.Switch(true);
                     if (request == Show || (restore && !window.Active)) window.Open();
@@ -207,12 +231,6 @@ namespace Eurozone
         [STAThread]
         static int Main(string[] args)
         {
-            Application.ThreadException += delegate(object sender, ThreadExceptionEventArgs e) {
-                Log(e.Exception.ToString());
-                Application.ExitThread();
-            };
-            Application.EnableVisualStyles();
-            Application.SetCompatibleTextRenderingDefault(false);
             try
             {
                 if (args.Length > 1) return 2;
@@ -235,6 +253,10 @@ namespace Eurozone
     static class Hotkey
     {
         public const int Id = 0x45A4;
+        const uint ShiftNoRepeat = 0x4004, Key4 = 0x34;
+        const uint KeyboardInput = 1, Unicode = 4, KeyUp = 2;
+        static readonly int InputSize = Marshal.SizeOf(typeof(Input));
+        static readonly Input[] Euro = { Key(Unicode), Key(Unicode | KeyUp) };
         [DllImport("user32.dll", SetLastError = true)]
         static extern bool RegisterHotKey(IntPtr window, int id, uint modifiers, uint key);
         [DllImport("user32.dll", SetLastError = true)]
@@ -250,14 +272,14 @@ namespace Eurozone
         struct Payload
         {
             [FieldOffset(0)] public Keyboard key;
-            [FieldOffset(0)] public Mouse mouse; // dictates native INPUT union size on x86 and x64
+            [FieldOffset(0)] public Mouse mouse;
         }
         [StructLayout(LayoutKind.Sequential)]
         struct Input { public uint type; public Payload data; }
 
         public static void Register(IntPtr window)
         {
-            if (RegisterHotKey(window, Id, 0x4004, 0x34)) return; // MOD_NOREPEAT | MOD_SHIFT, VK_4
+            if (RegisterHotKey(window, Id, ShiftNoRepeat, Key4)) return;
             int error = Marshal.GetLastWin32Error();
             if (error == 1409) throw new IOException("Shift+4 is already in use. Close the other shortcut app and try again.");
             throw new Win32Exception(error);
@@ -266,16 +288,17 @@ namespace Eurozone
         {
             if (!UnregisterHotKey(window, Id)) throw new Win32Exception(Marshal.GetLastWin32Error());
         }
+        static Input Key(uint flags)
+        {
+            var input = new Input { type = KeyboardInput };
+            input.data.key.scan = 0x20AC;
+            input.data.key.flags = flags;
+            return input;
+        }
+
         public static bool SendEuro()
         {
-            var inputs = new Input[2];
-            for (int i = 0; i < inputs.Length; i++)
-            {
-                inputs[i].type = 1; // INPUT_KEYBOARD
-                inputs[i].data.key.scan = 0x20AC;
-                inputs[i].data.key.flags = i == 0 ? 4u : 6u; // UNICODE, then UNICODE | KEYUP
-            }
-            return SendInput(2, inputs, Marshal.SizeOf(typeof(Input))) == 2;
+            return SendInput(2, Euro, InputSize) == 2;
         }
     }
 }

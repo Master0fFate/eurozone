@@ -62,7 +62,6 @@ jobs:
       - name: Apply and restore macOS user region
         if: runner.os == 'macOS'
         shell: bash
-        # The launcher and login item use Apple's /bin/bash 3.2. Test that one.
         run: |
           /bin/bash --version | head -n 1
           /bin/bash tests/unix-isolated-smoke.sh

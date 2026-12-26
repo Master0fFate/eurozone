@@ -10,21 +10,33 @@ namespace Eurozone
     {
         public IntPtr Target;
         public bool Active { get; private set; }
-        readonly Button toggle;
-        readonly Label status, description, version;
-        readonly LinkLabel disableStartup;
-        readonly TextBox test;
+        Button toggle;
+        Label status, description, version;
+        LinkLabel disableStartup;
+        TextBox test;
         readonly NotifyIcon tray;
         readonly ContextMenuStrip menu;
         readonly Timer idle = new Timer { Interval = 15000 };
         readonly Color ink = Color.FromArgb(23, 43, 74);
         readonly Color blue = Color.FromArgb(22, 79, 199);
         bool warned;
+        string lastError = "";
 
         public MainWindow()
         {
             Text = "Eurozone";
             Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+            menu = new ContextMenuStrip();
+            menu.Items.Add("Open Eurozone", null, delegate { Open(); });
+            menu.Items.Add("Turn off Shift+4", null, delegate { if (!Switch(false)) Open(); });
+            tray = new NotifyIcon { Icon = Icon, ContextMenuStrip = menu, Text = "Eurozone · Shift+4 types €" };
+            tray.MouseClick += delegate(object sender, MouseEventArgs e) { if (e.Button == MouseButtons.Left) Open(); };
+            idle.Tick += delegate { if (!Visible && !Active) Quit(); };
+            idle.Start();
+        }
+
+        void BuildWindow()
+        {
             Font = new Font("Segoe UI", 10f);
             ForeColor = ink;
             BackColor = Color.White;
@@ -72,15 +84,7 @@ namespace Eurozone
             disableStartup.LinkClicked += delegate { Switch(false); };
             Controls.Add(disableStartup);
 
-            menu = new ContextMenuStrip();
-            menu.Items.Add("Open Eurozone", null, delegate { Open(); });
-            menu.Items.Add("Turn off Shift+4", null, delegate { if (!Switch(false)) Open(); });
-            tray = new NotifyIcon { Icon = Icon, ContextMenuStrip = menu, Text = "Eurozone · Shift+4 types €" };
-            tray.MouseClick += delegate(object sender, MouseEventArgs e) { if (e.Button == MouseButtons.Left) Open(); };
-            // A CLI caller might disappear between spawning the host and sending Enable.
-            idle.Tick += delegate { if (!Visible && !Active) Quit(); };
-            idle.Start();
-            RefreshState("");
+            RefreshState(lastError);
         }
 
         Label AddLabel(string text, int x, int y, int width, int height, int points, FontStyle style)
@@ -96,11 +100,12 @@ namespace Eurozone
         void RefreshState(string error)
         {
             tray.Visible = Active;
+            lastError = error;
+            if (toggle == null) return;
             status.Text = Active ? "ON" : "OFF";
             status.BackColor = Active ? Color.FromArgb(220, 248, 236) : Color.FromArgb(236, 241, 249);
             status.ForeColor = Active ? Color.FromArgb(0, 105, 74) : ink;
             toggle.Text = Active ? "Turn off" : "Turn on";
-            // A saved On choice may have failed at login, e.g. a key conflict.
             disableStartup.Visible = !Active && error.Length > 0;
             version.Visible = Active || error.Length == 0;
             description.ForeColor = error.Length > 0 ? Color.Firebrick : ink;
@@ -112,6 +117,7 @@ namespace Eurozone
         public void Open()
         {
             idle.Stop();
+            if (toggle == null) BuildWindow();
             Show();
             WindowState = FormWindowState.Normal;
             Activate();
@@ -172,9 +178,7 @@ namespace Eurozone
 
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
-            // WinForms reports a bare WM_CLOSE (including some shell close
-            // commands) as TaskManagerClosing. Do not dispose the tray's form
-            // while the message loop and hotkey still belong to this process.
+
             if (Active && (e.CloseReason == CloseReason.UserClosing ||
                            e.CloseReason == CloseReason.TaskManagerClosing))
             {

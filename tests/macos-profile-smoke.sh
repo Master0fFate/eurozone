@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Native integration: run only in a disposable macOS account / CI runner.
 set -euo pipefail
 if [ "${EUROZONE_ALLOW_OS_TESTS:-0}" != 1 ]; then
   echo 'Native test requires EUROZONE_ALLOW_OS_TESTS=1 in a disposable account.' >&2
@@ -7,7 +6,6 @@ if [ "${EUROZONE_ALLOW_OS_TESTS:-0}" != 1 ]; then
 fi
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 tmp="$(mktemp -d)"
-# CFPreferences can ignore HOME. Protect the actual runner global preferences.
 defaults export -g "$tmp/original-globals.plist"
 cleanup() {
   defaults import -g "$tmp/original-globals.plist" || {
@@ -39,7 +37,6 @@ state() {
     defaults read -g "$key" 2>/dev/null || printf '__MISSING_VALUE__\n'
   done
 }
-# Deliberately test both existing keys and absent keys, plus dictionary siblings.
 defaults write -g AppleMetricUnits -bool false
 defaults write -g AppleMeasurementUnits -string Inches
 defaults write -g AppleTemperatureUnit -string Fahrenheit
@@ -79,7 +76,6 @@ state > "$tmp/after"
 cmp "$tmp/before" "$tmp/after"
 [ ! -e "$XDG_CONFIG_HOME/eurozone/profile.active" ]
 
-# A v2 backup can still undo its smaller scope before a new setup.
 legacy="$XDG_CONFIG_HOME/eurozone/profile-backup"
 mkdir -p "$legacy"
 printf 'present\n' > "$legacy/apple-locale-status"
@@ -90,7 +86,6 @@ if "$BASH" "$repo_root/eurozone" --setup DE; then echo 'Applied v3 over a v2 bac
 [ "$(defaults read -g AppleLocale)" = en_US ]
 [ ! -e "$legacy" ]
 
-# Stub checks our payload, not a live Karabiner install or non-US input layout.
 "$BASH" "$repo_root/eurozone" euro >/dev/null
 rule="$HOME/.config/karabiner/assets/complex_modifications/eurozone.json"
 launch_agent="$HOME/Library/LaunchAgents/com.eurozone.startup.plist"
@@ -101,6 +96,5 @@ grep -q -- '--config-dir' "$launch_agent"
 plutil -lint "$launch_agent"
 grep -q -- '--set-variables {"eurozone_enabled":1}' "$KARA_LOG"
 "$BASH" "$XDG_DATA_HOME/eurozone/eurozone" dollar >/dev/null
-# Installed copy must refresh without copying a file onto itself.
 grep -q -- '--set-variables {"eurozone_enabled":0}' "$KARA_LOG"
 echo 'macOS native European setup/switch/typed-restore and startup payload PASS'

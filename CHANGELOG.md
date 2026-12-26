@@ -9,6 +9,9 @@
   Windows app per desktop and a live registration check.
 - Use a short sign-in command that runs the installed app. Off releases the
   shortcut and removes startup. Migrate the v3.0.x choice on upgrade.
+- Create the controls on first open, wait for Windows events, reuse input data
+  across keystrokes and skip redundant startup and mode writes.
+- Correct the optional AutoHotkey v2 helper to insert the euro character.
 - Keep existing regional profiles and undo points independent of the shortcut.
 - Test Windows install, shortcut conflicts, sign-in launch, on/off, upgrade and
   uninstall alongside the existing regional and cross-platform checks.

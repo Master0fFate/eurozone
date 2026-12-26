@@ -8,10 +8,8 @@ Desktop.ini
 .idea/
 .vscode/
 
-# Local tool indexes and agent state
 .codeviewer-mcp.sqlite*
 .codegraph/
 .claude/
 
-# Windows build output
 /Eurozone.exe

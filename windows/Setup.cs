@@ -8,9 +8,10 @@ namespace Eurozone
 {
     static class Setup
     {
-        // The release EXE carries the same files as the source bundle.
+
         public static int Install(bool interactive)
         {
+            if (interactive) Application.EnableVisualStyles();
             const string prompt = "Install or update Eurozone for your Windows account?\n\n" +
                 "You can turn Shift+4 on or off from Start. Regional settings stay unchanged.";
             if (interactive && MessageBox.Show(prompt, "Eurozone Setup", MessageBoxButtons.OKCancel,

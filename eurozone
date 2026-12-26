@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# eurozone — European regional setup and optional Shift+4 currency toggle.
-# Bash 3.2 compatible. Regional setup never installs keyboard startup.
 
 set -u
 IFS=$'\n\t'
@@ -9,8 +7,6 @@ VERSION="3.1.0"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 PROFILE_CATALOG="$SCRIPT_DIR/eurozone-profiles.tsv"
 
-# Autostart sessions can have a different environment from the shell that
-# installed the login item. Pin the config directory in the startup command.
 CONFIG_DIR_OVERRIDE=""
 if [ "${1:-}" = "--config-dir" ]; then
   if [ "$#" -lt 3 ] || [ -z "${2:-}" ] || [[ "${2:-}" = --* ]]; then
@@ -84,7 +80,6 @@ os_family() {
     *) echo unknown ;;
   esac
 }
-# The OS cannot change mid-run: detect it once instead of forking uname per check.
 EZ_OS="$(os_family)"
 
 script_path() {
@@ -132,7 +127,6 @@ EOF
 
 install_macos_startup() {
   mkdir -p "$INSTALL_DIR" "$(dirname "$MAC_LAUNCH_AGENT")" || return 1
-  # /var and /private/var are aliases on macOS. Compare file identity, not text.
   if [ ! "$(script_path)" -ef "$INSTALLED_SCRIPT" ]; then cp "$(script_path)" "$INSTALLED_SCRIPT" || return 1; fi
   if [ ! "$PROFILE_CATALOG" -ef "$INSTALL_DIR/eurozone-profiles.tsv" ]; then
     cp "$PROFILE_CATALOG" "$INSTALL_DIR/eurozone-profiles.tsv" || return 1
@@ -214,8 +208,6 @@ list_region_profiles() {
   awk -F'|' 'NR > 1 { printf "  %-6s %-24s %s\n", $1, $2, $3 }' "$PROFILE_CATALOG"
 }
 
-# Only these global keys are changed. Do not back up/restore an entire domain:
-# doing so would clobber unrelated preferences changed since setup.
 MAC_REGION_KEYS=(AppleLocale AppleMetricUnits AppleMeasurementUnits AppleTemperatureUnit
   AppleICUForce24HourTime AppleICUForce12HourTime AppleFirstWeekday AppleMinDaysInFirstWeek
   AppleICUDateFormatStrings AppleICUTimeFormatStrings AppleICUNumberFormatStrings AppleICUNumberSymbols)
@@ -262,7 +254,6 @@ linux_locale_available() {
   '
 }
 
-# Setup never runs sudo. Tell the user the exact command for their distribution.
 linux_locale_hint() {
   if command -v dnf >/dev/null 2>&1; then
     err "install it with: sudo dnf install glibc-langpack-${POSIX_LOCALE%%_*}"
@@ -277,7 +268,6 @@ linux_locale_hint() {
 }
 
 linux_locale_value() {
-  # LC_ALL in the caller must not mask the candidate locale during inspection.
   LC_ALL="$POSIX_LOCALE" locale "$1" 2>/dev/null
 }
 
@@ -380,8 +370,6 @@ preview_region_profile() {
   printf '  Applications may need restarting or a new login. Preview has made no changes.\n\n'
 }
 
-# Stage every byte before publishing ready. Snapshots retain full macOS key
-# values/types (including dictionary siblings), file presence and active metadata.
 save_region_snapshot() {
   local dest="$1" key xml
   [ -d "$dest" ] || return 1
@@ -398,7 +386,6 @@ save_region_snapshot() {
           defaults read -g "$key" > "$dest/$key.value" 2>/dev/null || return 1
           printf 'present\n' > "$dest/$key.status" || return 1
         else
-          # read-type succeeding here means extraction failed, not absence.
           if defaults read-type -g "$key" >/dev/null 2>&1; then return 1; fi
           printf 'missing\n' > "$dest/$key.status" || return 1
         fi
@@ -464,7 +451,6 @@ restore_region_snapshot() {
           present)
             value="$(cat "$source/$key.plist")" || { failed=1; continue; }
             if ! defaults write -g "$key" "$value"; then failed=1; continue; fi
-            # Verify type AND complete value, not just defaults' exit status.
             [ "$(defaults read-type -g "$key" 2>/dev/null)" = "$(cat "$source/$key.type")" ] &&
               [ "$(defaults read -g "$key" 2>/dev/null)" = "$(cat "$source/$key.value")" ] || failed=1
             ;;
@@ -477,7 +463,6 @@ restore_region_snapshot() {
           *) failed=1 ;;
         esac
       done
-      # A failed read is not proof of absence if the preferences service failed.
       verification="$(mktemp "$CONF_DIR/.restore-check.XXXXXX")" || return 1
       if defaults export -g "$verification" >/dev/null 2>&1 && plutil -lint "$verification" >/dev/null 2>&1; then
         for key in "${MAC_REGION_KEYS[@]}"; do
@@ -537,7 +522,6 @@ mac_write_week_rule() {
       '<plist version="1.0"><dict/></plist>' > "$temporary/value.plist" || failed=1
   fi
   if [ "$failed" -eq 0 ]; then
-    # Preserve any non-Gregorian calendar entries and use an actual integer.
     plutil -replace gregorian -integer "$day" "$temporary/value.plist" 2>/dev/null ||
       plutil -insert gregorian -integer "$day" "$temporary/value.plist" || failed=1
   fi
@@ -573,8 +557,6 @@ mac_value_is() {
 
 apply_macos_region_profile() {
   local key
-  # Existing custom patterns otherwise take priority over the selected locale.
-  # All values, including their absence and types, are already in the snapshot.
   for key in "${MAC_FORMAT_OVERRIDE_KEYS[@]}"; do
     if defaults read-type -g "$key" >/dev/null 2>&1; then
       defaults delete -g "$key" || return 1
@@ -596,10 +578,7 @@ apply_linux_region_profile() {
   mkdir -p "$(dirname "$PROFILE_ENV_FILE")" || return 1
   temporary="$(mktemp "$PROFILE_ENV_FILE.tmp.XXXXXX")" || return 1
   if ! (
-    # Keep unrelated assignments, especially an existing LANG/LC_MESSAGES.
     if [ -f "$PROFILE_ENV_FILE" ]; then
-      # BSD awk rejects literal newlines in -v strings. Category names contain
-      # no spaces, so a space-delimited list works with both BSD and GNU awk.
       awk -v categories="$(IFS=' '; printf '%s' "${LOCALE_CATEGORIES[*]}")" '
         BEGIN { count=split(categories, keys, " "); for (i=1; i<=count; i++) remove[keys[i]]=1 }
         /^# eurozone: regional categories only; preserve LANG and LC_MESSAGES\.$/ { next }
@@ -626,7 +605,6 @@ apply_linux_region_profile() {
 apply_region_profile() {
   local transaction temporary failed=0
   load_profile "$1" && region_preflight || return 1
-  # A switched backend must not acquire new unbacked GNOME keys. Restore first.
   if [ -e "$PROFILE_BACKUP_DIR" ]; then
     [ -f "$PROFILE_BACKUP_DIR/ready" ] && [ "$(cat "$PROFILE_BACKUP_DIR/version" 2>/dev/null)" = 3 ] &&
       [ "$(cat "$PROFILE_BACKUP_DIR/os" 2>/dev/null)" = "$EZ_OS" ] || {
@@ -648,7 +626,6 @@ apply_region_profile() {
     return 1
   fi
   if [ ! -e "$PROFILE_BACKUP_DIR" ]; then
-    # Copy the complete staged snapshot, publishing the undo point atomically.
     temporary="$(mktemp -d "$CONF_DIR/.region-backup.XXXXXX")" || { rm -rf "$transaction"; return 1; }
     if ! cp -pR "$transaction/." "$temporary/" || ! mv "$temporary" "$PROFILE_BACKUP_DIR"; then
       rm -rf "$temporary" "$transaction"; err "could not publish regional backup"; return 1
@@ -695,8 +672,6 @@ apply_region_profile() {
 
 restore_legacy_region_profile() {
   local source="$PROFILE_BACKUP_DIR" status environment_status value verification
-  # v2 had no version marker and touched only AppleLocale, or GNOME region and
-  # the hard-coded ~/.config environment file. Do not guess new values from it.
   case "$EZ_OS" in
     macos)
       [ ! -e "$source/gnome-region-status" ] || return 1
@@ -1092,7 +1067,6 @@ keyboard_action() {
   apply_now
 }
 
-# Validate the complete command before any directory, preference or startup write.
 command_name="$(printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]')"
 case "$command_name" in
   --profile)

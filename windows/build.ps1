@@ -1,4 +1,3 @@
-# Windows 10/11, using the .NET Framework compiler shipped with Windows.
 param([Parameter(Mandatory)][string]$OutputPath)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
