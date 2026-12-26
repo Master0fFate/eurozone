@@ -116,6 +116,11 @@ namespace Eurozone
                 }
                 m.Result = ok ? new IntPtr(1) : IntPtr.Zero;
             }
+            protected override void OnThreadException(Exception error)
+            {
+                Log(error.ToString());
+                Application.ExitThread();
+            }
             public void Dispose() { DestroyHandle(); }
         }
 
