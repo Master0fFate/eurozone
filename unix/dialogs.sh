@@ -22,7 +22,7 @@ on run argv
 end run
 OSA
   else
-    zenity --list --title=Eurozone --no-markup --text="$prompt" --width=480 --height=430 --column=Action "$@"
+    zenity --list --title=Eurozone --no-markup --text="$prompt" --width=480 --height=480 --hide-header --column=Action "$@"
   fi
 }
 
@@ -72,7 +72,7 @@ $message"
 }
 
 show_app() {
-  local choice status profile
+  local choice status profile mode active
   local entries=()
   if [ "$EZ_OS" = linux ] && ! command -v zenity >/dev/null 2>&1; then
     if [ -t 0 ]; then show_menu; return; fi
@@ -80,15 +80,23 @@ show_app() {
     return 1
   fi
   while true; do
-    status="$(keyboard_status 2>&1)"
-    profile="System defaults"
+    active=no
+    if status="$(keyboard_status 2>&1)"; then active=yes; fi
+    status="${status#  \* }"
+    mode="$(read_mode)"
+    profile="No Eurozone profile"
     if [ -f "$PROFILE_ACTIVE_FILE" ]; then profile="$(cut -d'|' -f2 < "$PROFILE_ACTIVE_FILE")"; fi
-    entries=("Convert currency and units" "Set country formats" "Restore original formats")
-    if [ "$EZ_OS" = macos ] || ! is_wayland; then entries+=("Turn on Shift+4"); fi
-    if [ "$EZ_OS" = linux ] && [[ ":${XDG_CURRENT_DESKTOP:-}:" == *:GNOME:* ]]; then
-      entries+=("Turn on AltGr+E")
+    entries=()
+    if [ "$mode" != dollar ]; then entries+=("Turn off the shortcut"); fi
+    if [ "$active" = no ]; then
+      if [ "$mode" != altgr ] && { [ "$EZ_OS" = macos ] || ! is_wayland; }; then entries+=("Turn on Shift+4"); fi
+      if [ "$mode" != euro ] && [ "$EZ_OS" = linux ]; then
+        case ":${XDG_CURRENT_DESKTOP:-}:" in *:GNOME:*|*:GNOME-Classic:*) entries+=("Turn on AltGr+E") ;; esac
+      fi
     fi
-    entries+=("Turn off the shortcut" "Check settings" "Quit")
+    entries+=("Convert currency and units" "Set country formats")
+    if [ -f "$PROFILE_BACKUP_DIR/ready" ]; then entries+=("Restore original formats"); fi
+    entries+=("Check settings" "Quit")
     choice="$(ui_choose "$status
 Formats   $profile" "${entries[@]}")" || return 0
     case "$choice" in
