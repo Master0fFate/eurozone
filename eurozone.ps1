@@ -1,14 +1,13 @@
 ﻿# eurozone — Shift+4  $ / €
 # Windows PowerShell 5.1 + 7. Menu stays open. Regional profiles are per-user.
-# Built-in RegisterHotKey hook. AutoHotkey optional.
+# The installed Windows app owns the hotkey and sign-in state.
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
-$Version = "3.0.1"
+$Version = "3.1.0"
 
-# Startup may pass the user's paths explicitly so the installed copy uses the
-# same per-user profile and region settings as the menu.
+# Keep explicit storage paths available to the installed app and CLI.
 $script:UserArgs = New-Object 'System.Collections.Generic.List[string]'
 $script:ConfigDirOverride = $null
 $script:InstallDirOverride = $null
@@ -37,7 +36,7 @@ try {
         { $_ -in @('--setup', '--preview') } {
             if ($allArgs.Count -gt 2) { throw "$cmd accepts at most one profile ID" }
         }
-        { $_ -in @('', '--help', '-h', '--version', '--list-profiles', '--restore-profile', '--hook', '--startup',
+        { $_ -in @('', '--help', '-h', '--version', '--list-profiles', '--restore-profile', '--install', '--app', '--menu', '--uninstall', '--status', '--startup', '--on', '--off',
                 '1', 'euro', 'eur', '2', 'dollar', 'usd', '3', '4', 'quit',
                 '5', 'profile', '6', 'restore-profile', '7') } {
             if ($allArgs.Count -gt 1) { throw "unexpected arguments after $cmd" }
@@ -51,7 +50,16 @@ try {
     }
 } catch { Write-Host ("argument error: " + $_.Exception.Message); exit 2 }
 
-$ConfDir = if ($script:ConfigDirOverride) { $script:ConfigDirOverride } else { Join-Path $env:APPDATA "eurozone" }
+$InstallDir = if ($script:InstallDirOverride) { [IO.Path]::GetFullPath($script:InstallDirOverride) }
+    elseif ([IO.File]::Exists((Join-Path $PSScriptRoot 'config.path'))) { $PSScriptRoot }
+    else { Join-Path $env:LOCALAPPDATA 'eurozone' }
+$configPath = Join-Path $InstallDir 'config.path'
+$ConfDir = if ($script:ConfigDirOverride) { [IO.Path]::GetFullPath($script:ConfigDirOverride) }
+    elseif ([IO.File]::Exists($configPath)) { [IO.File]::ReadAllText($configPath).Trim() }
+    else { Join-Path $env:APPDATA 'eurozone' }
+$AppExe = Join-Path $InstallDir 'Eurozone.exe'
+$Shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'Eurozone.lnk'
+$UninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Eurozone'
 $ModeFile = Join-Path $ConfDir "mode"
 $ProfileActiveFile = Join-Path $ConfDir "profile.active"
 $ProfileBackupFile = Join-Path $ConfDir "profile.backup.reg"
@@ -59,12 +67,10 @@ $ProfileCatalog = Join-Path $PSScriptRoot "eurozone-profiles.tsv"
 $InternationalKey = "HKCU:\Control Panel\International"
 $InternationalRegistryKey = "HKCU\Control Panel\International"
 $PidFile = Join-Path $ConfDir "hook.pid"
-$InstallDir = if ($script:InstallDirOverride) { $script:InstallDirOverride } else { Join-Path $env:LOCALAPPDATA "eurozone" }
 $InstalledScript = Join-Path $InstallDir "eurozone.ps1"
 $RunKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
 $RunValue = "eurozone"
 $WindowsPowerShell = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
-$script:StartupError = $null
 
 function Initialize-EzConfig {
     if (-not (Test-Path -LiteralPath $ConfDir)) {
@@ -112,29 +118,8 @@ function Write-Banner {
 }
 
 function Get-Mode {
-    if (Test-Path $ModeFile) {
-        $m = (Get-Content -Path $ModeFile -TotalCount 1).Trim()
-        if ($m -eq "euro" -or $m -eq "dollar") { return $m }
-    }
-    return "dollar"
-}
-
-function Set-Mode([string]$Mode) {
-    Initialize-EzConfig
-    $temporary = Join-Path $ConfDir (".mode." + [Guid]::NewGuid().ToString("N"))
-    $backup = $temporary + ".bak"
-    [IO.File]::WriteAllText($temporary, ($Mode + "`r`n"), [Text.Encoding]::ASCII)
-    try {
-        if ([IO.File]::Exists($ModeFile)) {
-            # Windows PowerShell 5.1 requires a valid backup path here.
-            [IO.File]::Replace($temporary, $ModeFile, $backup)
-        } else {
-            [IO.File]::Move($temporary, $ModeFile)
-        }
-    } finally {
-        if ([IO.File]::Exists($temporary)) { [IO.File]::Delete($temporary) }
-        if ([IO.File]::Exists($backup)) { [IO.File]::Delete($backup) }
-    }
+    if ([IO.File]::Exists($ModeFile) -and [IO.File]::ReadAllText($ModeFile).Trim() -ceq 'euro') { return 'euro' }
+    return 'dollar'
 }
 
 function Get-Symbol([string]$Mode) {
@@ -410,103 +395,144 @@ function Select-RegionProfile {
 }
 
 function Get-StartupCommand {
-    return ('"{0}" -NoProfile -STA -WindowStyle Hidden -ExecutionPolicy Bypass -File "{1}" --startup --config-dir "{2}" --install-dir "{3}"' -f `
-        $WindowsPowerShell, $InstalledScript, $ConfDir, $InstallDir)
-}
-
-function Install-EzStartup {
-    try {
-        if (-not (Test-Path $InstallDir)) {
-            New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
-        }
-        $source = [IO.Path]::GetFullPath($PSCommandPath)
-        $destination = [IO.Path]::GetFullPath($InstalledScript)
-        if (-not $source.Equals($destination, [StringComparison]::OrdinalIgnoreCase)) {
-            Copy-Item -LiteralPath $source -Destination $destination -Force
-        }
-        $catalogDestination = [IO.Path]::GetFullPath((Join-Path $InstallDir 'eurozone-profiles.tsv'))
-        if (-not ([IO.Path]::GetFullPath($ProfileCatalog)).Equals($catalogDestination, [StringComparison]::OrdinalIgnoreCase)) {
-            Copy-Item -LiteralPath $ProfileCatalog -Destination $catalogDestination -Force
-        }
-        if (-not (Test-Path $RunKey)) {
-            New-Item -Path $RunKey -Force | Out-Null
-        }
-        Set-ItemProperty -Path $RunKey -Name $RunValue -Value (Get-StartupCommand)
-        $script:StartupError = $null
-        return $true
-    } catch {
-        $script:StartupError = $_.Exception.Message
-        return $false
-    }
+    return ('"{0}" --startup' -f $AppExe)
 }
 
 function Test-EzStartup {
+    try { return (Get-ItemPropertyValue -LiteralPath $RunKey -Name $RunValue) -eq (Get-StartupCommand) }
+    catch { return $false }
+}
+
+function Invoke-EzApp([string]$Action) {
+    # Only wait for the controller. Its tray process must outlive the CLI.
+    $p = [Diagnostics.Process]::Start($AppExe, $Action)
     try {
-        $actual = Get-ItemPropertyValue -Path $RunKey -Name $RunValue -ErrorAction Stop
-        return $actual -eq (Get-StartupCommand)
-    } catch {
-        return $false
+        if (-not $p.WaitForExit(20000)) { throw "Eurozone timed out during $Action" }
+        return $p.ExitCode
+    } finally { $p.Dispose() }
+}
+
+function Test-EzActive {
+    return [IO.File]::Exists($AppExe) -and (Invoke-EzApp '--status') -eq 0
+}
+
+function Stop-EzApp {
+    if ([IO.File]::Exists($AppExe)) {
+        if ((Invoke-EzApp '--shutdown') -ne 0) { throw 'Close Eurozone and try again.' }
+        # Wait for the window and executable to be released before upgrading.
+        foreach ($process in @(Get-Process -Name Eurozone -ErrorAction SilentlyContinue)) {
+            if ($process.Path -eq $AppExe -and -not $process.WaitForExit(5000)) {
+                throw 'Close Eurozone and try again.'
+            }
+        }
+    }
+    # Migrate v3. A stale PID by itself is never sufficient to stop a process.
+    if ([IO.File]::Exists($PidFile)) {
+        $n = 0
+        if ([int]::TryParse([IO.File]::ReadAllText($PidFile).Trim(), [ref]$n) -and $n -gt 0) {
+            $old = Get-CimInstance Win32_Process -Filter "ProcessId = $n" -ErrorAction SilentlyContinue
+            if ($old -and $old.Name -eq 'powershell.exe' -and
+                $old.CommandLine -match '(?i)-File\s+"[^"]*\\eurozone\.ps1"\s+--hook\s' -and
+                $old.CommandLine.IndexOf(('--config-dir "{0}"' -f $ConfDir), [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                $process = Get-Process -Id $n -ErrorAction SilentlyContinue
+                if ($process) {
+                    $process.Kill()
+                    if (-not $process.WaitForExit(5000)) { throw 'The previous keyboard hook is still running.' }
+                }
+            }
+        }
+        [IO.File]::Delete($PidFile)
     }
 }
 
-function Get-HookPid {
-    if (-not (Test-Path $PidFile)) { return $null }
-    $raw = (Get-Content -Path $PidFile -TotalCount 1).Trim()
-    $n = 0
-    if (-not [int]::TryParse($raw, [ref]$n)) {
-        Remove-Item $PidFile -Force -ErrorAction SilentlyContinue
-        return $null
+function Install-EzApp {
+    $files = @('eurozone.ps1','eurozone.cmd','eurozone-profiles.tsv')
+    $sourceExe = Join-Path $PSScriptRoot 'Eurozone.exe'
+    $stage = Join-Path $InstallDir ('.stage-' + [guid]::NewGuid().ToString('N'))
+    $null = [IO.Directory]::CreateDirectory($stage)
+    try {
+        foreach ($file in $files) {
+            [IO.File]::Copy((Join-Path $PSScriptRoot $file), (Join-Path $stage $file))
+        }
+        $stagedExe = Join-Path $stage 'Eurozone.exe'
+        if ([IO.File]::Exists($sourceExe)) {
+            [IO.File]::Copy($sourceExe, $stagedExe)
+        } else {
+            & (Join-Path $PSScriptRoot 'windows\build.ps1') -OutputPath $stagedExe
+        }
+        [IO.File]::WriteAllText((Join-Path $stage 'config.path'), $ConfDir)
+        Stop-EzApp
+        foreach ($file in ($files + @('Eurozone.exe', 'config.path'))) {
+            $from = Join-Path $stage $file
+            $to = Join-Path $InstallDir $file
+            if ([IO.File]::Exists($to)) { [IO.File]::Replace($from, $to, "$from.bak") }
+            else { [IO.File]::Move($from, $to) }
+        }
+    } finally {
+        Remove-Item -LiteralPath $stage -Force -Recurse -ErrorAction SilentlyContinue
     }
-    $proc = Get-CimInstance -ClassName Win32_Process -Filter "ProcessId = $n" -ErrorAction SilentlyContinue
-    $commandLine = if ($proc) { [string]$proc.CommandLine } else { "" }
-    $isThisScript = $commandLine.IndexOf($PSCommandPath, [StringComparison]::OrdinalIgnoreCase) -ge 0 -or
-        $commandLine.IndexOf($InstalledScript, [StringComparison]::OrdinalIgnoreCase) -ge 0
-    $isHook = $isThisScript -and $commandLine.IndexOf("--hook", [StringComparison]::OrdinalIgnoreCase) -ge 0
-    if ($isHook) { return $n }
-    Remove-Item $PidFile -Force -ErrorAction SilentlyContinue
-    return $null
+
+    $null = [IO.Directory]::CreateDirectory((Split-Path -Parent $Shortcut))
+    $link = (New-Object -ComObject WScript.Shell).CreateShortcut($Shortcut)
+    $link.TargetPath = $AppExe
+    $link.WorkingDirectory = $InstallDir
+    $link.Description = 'Turn Shift+4 euro input on or off'
+    $link.IconLocation = "$AppExe,0"
+    $link.Save()
+    $uninstall = '"{0}" -NoProfile -STA -ExecutionPolicy Bypass -File "{1}" --uninstall' -f $WindowsPowerShell, $InstalledScript
+    $null = New-Item -Path $UninstallKey -Force
+    $properties = @{
+        DisplayName = 'Eurozone'
+        DisplayVersion = $Version
+        Publisher = 'Master0fFate'
+        DisplayIcon = $AppExe
+        InstallLocation = $InstallDir
+        UninstallString = $uninstall
+        URLInfoAbout = 'https://github.com/Master0fFate/eurozone'
+    }
+    foreach ($name in $properties.Keys) {
+        Set-ItemProperty -LiteralPath $UninstallKey -Name $name -Value $properties[$name]
+    }
+    foreach ($name in 'NoModify','NoRepair') {
+        New-ItemProperty -LiteralPath $UninstallKey -Name $name -PropertyType DWord -Value 1 -Force | Out-Null
+    }
+    # Replace the old PowerShell startup command on upgrade, including when
+    # the saved choice was off. Never change regional settings here.
+    if ((Get-Mode) -eq 'euro') {
+        if (-not (Test-Path -LiteralPath $RunKey)) { $null = New-Item -Path $RunKey -Force }
+        Set-ItemProperty -LiteralPath $RunKey -Name $RunValue -Value (Get-StartupCommand)
+    } else {
+        Remove-ItemProperty -LiteralPath $RunKey -Name $RunValue -ErrorAction SilentlyContinue
+    }
+    Write-Ok "Eurozone $Version installed for this user"
 }
 
-function Stop-EzHook {
-    $n = Get-HookPid
-    if ($n) {
-        Stop-Process -Id $n -Force -ErrorAction SilentlyContinue
+function Uninstall-EzApp {
+    if (-not [IO.File]::Exists((Join-Path $InstallDir 'config.path'))) {
+        throw 'Eurozone is not installed in this directory.'
     }
-    Remove-Item $PidFile -Force -ErrorAction SilentlyContinue
-}
-
-function Start-EzHook {
-    Initialize-EzConfig
-    Stop-EzHook
-    $self = $PSCommandPath
-    $arg = ('-NoProfile -STA -ExecutionPolicy Bypass -File "{0}" --hook --config-dir "{1}" --install-dir "{2}"' -f `
-        $self, $ConfDir, $InstallDir)
-    $p = Start-Process -FilePath $WindowsPowerShell -PassThru -WindowStyle Hidden -ArgumentList $arg
-    Set-Content -Path $PidFile -Value ([string]$p.Id) -Encoding ASCII
+    Stop-EzApp
+    Remove-ItemProperty -LiteralPath $RunKey -Name $RunValue -ErrorAction SilentlyContinue
+    [IO.File]::Delete($Shortcut)
+    [IO.File]::Delete($ModeFile)
+    foreach ($file in 'Eurozone.exe','eurozone-profiles.tsv','eurozone.cmd','eurozone.ps1','config.path') {
+        [IO.File]::Delete((Join-Path $InstallDir $file))
+    }
+    if (-not (Get-ChildItem -LiteralPath $InstallDir -Force)) { [IO.Directory]::Delete($InstallDir) }
+    if (Test-Path -LiteralPath $UninstallKey) { Remove-Item -LiteralPath $UninstallKey -Recurse -Force }
+    Write-Ok 'Eurozone removed. Regional settings and any regional backup have been kept.'
 }
 
 function Set-KeyboardMode([string]$Mode) {
-    Set-Mode $Mode
-    if (-not (Install-EzStartup)) {
-        throw ("keyboard startup installation failed: " + $script:StartupError)
+    if (-not [IO.File]::Exists($AppExe)) { Install-EzApp }
+    $action = if ($Mode -eq 'euro') { '--on' } else { '--off' }
+    if ((Invoke-EzApp $action) -ne 0) {
+        $log = Join-Path $ConfDir 'hook.log'
+        if ([IO.File]::Exists($log)) { throw [IO.File]::ReadAllText($log) }
+        throw 'Could not change the shortcut. Open Eurozone from Start for details.'
     }
-    Invoke-Apply
-}
-
-function Invoke-Apply {
-    $mode = Get-Mode
-    if ($mode -eq "euro") {
-        Start-EzHook
-        Start-Sleep -Milliseconds 800
-        if (Get-HookPid) {
-            Write-Ok ("Shift+4 -> " + [char]0x20AC + "   user-level hook running")
-        } else {
-            Write-Ok "hook failed to start"
-        }
-    } else {
-        Stop-EzHook
-        Write-Ok "Shift+4 -> `$   hook off (layout default)"
-    }
+    if ($Mode -eq 'euro') { Write-Ok 'Shift+4 types €. Eurozone will start when you sign in.' }
+    else { Write-Ok 'Shift+4 restored to the keyboard default. Startup removed.' }
 }
 
 function Show-Doctor {
@@ -519,8 +545,8 @@ function Show-Doctor {
     Write-Ok ("admin       " + (Test-EzAdmin))
     Write-Ok ("windows     " + [Environment]::OSVersion.VersionString)
     Write-Ok ("powershell  " + $PSVersionTable.PSVersion.ToString())
-    $hp = Get-HookPid
-    if ($hp) { Write-Ok "hook        running  pid $hp" } else { Write-Ok "hook        not running" }
+    $hp = Test-EzActive
+    if ($hp) { Write-Ok "hook        running" } else { Write-Ok "hook        not running" }
     if (Test-EzStartup) { Write-Ok "startup     registered" } else { Write-Ok "startup     not registered" }
     Write-Host ""
     Write-Host "  press Enter to go back"
@@ -534,20 +560,20 @@ function Show-Menu {
         Write-Banner
         Write-Host ""
         $mode = Get-Mode
-        $hp = Get-HookPid
+        $hp = Test-EzActive
         $hookTxt = if ($hp) { "hook on" } else { "hook off" }
         $culture = (Get-Culture).Name
         $profile = if (Test-Path $ProfileActiveFile) { (Get-Content $ProfileActiveFile -TotalCount 1).Trim() } else { "none" }
         Write-Host ("  now  " + $mode + "  Shift+4 -> " + (Get-Symbol $mode) + "   " + $hookTxt)
         Write-Host ("  region " + $culture + "   profile " + $profile)
         if ($mode -eq 'euro' -and -not (Test-EzAdmin)) { Write-Host "  WARNING  not admin  remap will miss elevated windows" }
-        if ($script:StartupError) { Write-Host ("  WARNING  startup registration failed: " + $script:StartupError) }
+        if ($mode -eq 'euro' -and -not $hp) { Write-Host '  WARNING  shortcut inactive. Choose 1 to retry.' }
         if ($last) { Write-Ez ("  " + $last) }
         Write-Host ""
         $a1 = ""
         $a2 = ""
-        if ($mode -eq "euro") { $a1 = "  [active]" }
-        if ($mode -eq "dollar") { $a2 = "  [active]" }
+        if ($hp) { $a1 = "  [active]" }
+        if (-not $hp) { $a2 = "  [active]" }
         Write-Ez '  7  European setup (recommended; Enter default)'
         Write-Host '     country formats, EUR, 24h, metric, Monday/ISO week, Gregorian, A4'
         Write-Host ''
@@ -588,115 +614,6 @@ function Show-Menu {
     }
 }
 
-function Start-HookLoop {
-    Initialize-EzConfig
-    $code = @"
-using System;
-using System.Runtime.InteropServices;
-using System.Windows.Forms;
-
-public class EzHook : Form {
-    private const int WM_HOTKEY = 0x0312;
-    private const uint MOD_SHIFT = 0x0004;
-    private const uint MOD_NOREPEAT = 0x4000;
-    private const uint VK_4 = 0x34;
-    private const int HOTKEY_ID = 0x45A4;
-    private const uint INPUT_KEYBOARD = 1;
-    private const uint KEYEVENTF_UNICODE = 0x0004;
-    private const uint KEYEVENTF_KEYUP = 0x0002;
-
-    [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
-    [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr hWnd, int id);
-    [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
-
-    [StructLayout(LayoutKind.Sequential)]
-    struct KEYBDINPUT {
-        public ushort wVk;
-        public ushort wScan;
-        public uint dwFlags;
-        public uint time;
-        public IntPtr dwExtraInfo;
-    }
-    [StructLayout(LayoutKind.Sequential)]
-    struct MOUSEINPUT {
-        public int dx;
-        public int dy;
-        public uint mouseData;
-        public uint dwFlags;
-        public uint time;
-        public IntPtr dwExtraInfo;
-    }
-    [StructLayout(LayoutKind.Sequential)]
-    struct HARDWAREINPUT {
-        public uint uMsg;
-        public ushort wParamL;
-        public ushort wParamH;
-    }
-    [StructLayout(LayoutKind.Explicit)]
-    struct InputUnion {
-        [FieldOffset(0)] public MOUSEINPUT mi;
-        [FieldOffset(0)] public KEYBDINPUT ki;
-        [FieldOffset(0)] public HARDWAREINPUT hi;
-    }
-    [StructLayout(LayoutKind.Sequential)]
-    struct INPUT {
-        public uint type;
-        public InputUnion U;
-    }
-
-    public EzHook() {
-        FormBorderStyle = FormBorderStyle.FixedToolWindow;
-        ShowInTaskbar = false;
-        WindowState = FormWindowState.Minimized;
-        Opacity = 0;
-        Width = 0;
-        Height = 0;
-        Text = "eurozone-hook";
-    }
-
-    protected override void OnHandleCreated(EventArgs e) {
-        base.OnHandleCreated(e);
-        RegisterHotKey(Handle, HOTKEY_ID, MOD_SHIFT | MOD_NOREPEAT, VK_4);
-    }
-
-    protected override void OnFormClosing(FormClosingEventArgs e) {
-        UnregisterHotKey(Handle, HOTKEY_ID);
-        base.OnFormClosing(e);
-    }
-
-    protected override void WndProc(ref Message m) {
-        if (m.Msg == WM_HOTKEY && m.WParam.ToInt32() == HOTKEY_ID) {
-            SendEuro();
-        }
-        base.WndProc(ref m);
-    }
-
-    static void SendEuro() {
-        INPUT[] inputs = new INPUT[2];
-        inputs[0].type = INPUT_KEYBOARD;
-        inputs[0].U.ki.wVk = 0;
-        inputs[0].U.ki.wScan = 0x20AC;
-        inputs[0].U.ki.dwFlags = KEYEVENTF_UNICODE;
-        inputs[1].type = INPUT_KEYBOARD;
-        inputs[1].U.ki.wVk = 0;
-        inputs[1].U.ki.wScan = 0x20AC;
-        inputs[1].U.ki.dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP;
-        SendInput(2, inputs, Marshal.SizeOf(typeof(INPUT)));
-    }
-}
-"@
-    $log = Join-Path $ConfDir "hook.log"
-    try {
-        Add-Type -TypeDefinition $code -ReferencedAssemblies System.Windows.Forms, System.Drawing
-        $form = New-Object EzHook
-        Set-Content -Path $log -Value "hook started $(Get-Date -Format o)" -Encoding ASCII
-        [void][System.Windows.Forms.Application]::Run($form)
-    } catch {
-        Set-Content -Path $log -Value ("hook failed: " + $_) -Encoding ASCII
-        exit 1
-    }
-}
-
 function Show-EzHelp {
     Write-Host "eurozone $Version - per-user European regional setup"
     Write-Host '  --setup [ID]       apply complete setup (default IE-EN)'
@@ -706,7 +623,10 @@ function Show-EzHelp {
     Write-Host '  --restore-profile restore the original regional registry and home country'
     Write-Host '  --help             show this help without writes'
     Write-Host '  --version          print the version'
-    Write-Host '  euro | dollar      explicit Shift+4 keyboard mode and startup installation'
+    Write-Host '  --install | --app  install or update for this user, optionally open the app'
+    Write-Host '  --uninstall        remove app and startup, keeping regional settings and backup'
+    Write-Host '  --on | --off       enable or disable Shift+4 and sign-in startup (euro | dollar)'
+    Write-Host '  --status           check the live shortcut (exit 0 on, 1 off)'
     Write-Host '  no command         menu (Enter: European setup; preview then confirmation)'
     Write-Host '  --config-dir PATH / --install-dir PATH: optional per-user storage paths'
     Write-Host '  Setup: EUR symbol/two decimals, local numbers/dates, HH:mm/HH:mm:ss,'
@@ -728,15 +648,28 @@ try {
         }
         { $_ -in @('--restore-profile', '6', 'restore-profile') } { Restore-RegionProfile }
         { $_ -in @('5', 'profile', '7') } { if (-not (Select-RegionProfile)) { exit 1 } }
-        '--hook' { Start-HookLoop }
-        '--startup' {
-            if ((Get-Mode) -eq 'euro') { Start-EzHook } else { Stop-EzHook }
+        '--install' {
+            Install-EzApp
+            if ((Get-Mode) -eq 'euro') { Set-KeyboardMode 'euro' }
         }
-        { $_ -in @('1', 'euro', 'eur') } { Set-KeyboardMode 'euro' }
-        { $_ -in @('2', 'dollar', 'usd') } { Set-KeyboardMode 'dollar' }
+        '--app' {
+            if ($PSCommandPath -ne $InstalledScript -or -not [IO.File]::Exists($AppExe)) { Install-EzApp }
+            Start-Process -FilePath $AppExe -WorkingDirectory $InstallDir -ArgumentList '--app'
+        }
+        '--uninstall' { Uninstall-EzApp }
+        '--status' {
+            if (Test-EzActive) { Write-Ok 'Shift+4 is on' }
+            else { Write-Host 'Shift+4 is off'; exit 1 }
+        }
+        '--startup' {
+            if ((Get-Mode) -eq 'euro') { Set-KeyboardMode 'euro' }
+            elseif ([IO.File]::Exists($AppExe)) { Set-KeyboardMode 'dollar' }
+        }
+        { $_ -in @('1', 'euro', 'eur', '--on') } { Set-KeyboardMode 'euro' }
+        { $_ -in @('2', 'dollar', 'usd', '--off') } { Set-KeyboardMode 'dollar' }
         '3' { Write-Banner; Show-Doctor }
         { $_ -in @('4', 'quit') } { }
-        '' { Show-Menu }
+        { $_ -in @('', '--menu') } { Show-Menu }
     }
     exit 0
 } catch { Write-Host ('eurozone failed: ' + $_.Exception.Message); exit 1 }

@@ -12,3 +12,6 @@ Desktop.ini
 .codeviewer-mcp.sqlite*
 .codegraph/
 .claude/
+
+# Windows build output
+/Eurozone.exe
