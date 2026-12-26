@@ -133,6 +133,7 @@ public static class Probe {
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
     [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
     [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, [Out] int[] rect);
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h, IntPtr dc, uint flags);
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
@@ -171,10 +172,16 @@ public static class Probe {
     Wait-Active
     Run-App '--startup' # repeat login must not spawn another hook
     if ($hostApp.HasExited) { throw 'Startup failed to keep running' }
-    Run-App '--app'
-    Start-Sleep -Milliseconds 400
-    $hostApp.Refresh()
-    if (-not $hostApp.MainWindowHandle) { throw 'The installed window failed to open' }
+    function Open-Window {
+        Run-App '--app'
+        for ($i = 0; $i -lt 50; $i++) {
+            $hostApp.Refresh()
+            if ($hostApp.MainWindowHandle -ne [IntPtr]::Zero -and [Probe]::IsWindowVisible($hostApp.MainWindowHandle)) { return }
+            Start-Sleep -Milliseconds 100
+        }
+        throw "The installed window failed to open: $(Get-Content (Join-Path $configDir 'hook.log') -ErrorAction SilentlyContinue)"
+    }
+    Open-Window
 
     # Windows hosted agents may have no interactive input desktop.
     Add-Type -AssemblyName System.Windows.Forms
@@ -219,7 +226,8 @@ public static class Probe {
     Run-App '--status'
     [void][Probe]::SendMessage($window, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero) # WM_CLOSE
     Run-App '--status' # closing the window must preserve the shortcut
-    Run-App '--app'
+    if ([Probe]::IsWindowVisible($window)) { throw 'The window did not close to the tray' }
+    Open-Window
     Invoke-Eurozone @('--off') -Installed
     Run-App '--status' 1
     if ((Get-Content $modeFile) -ne 'dollar') { throw 'Off did not stick' }
